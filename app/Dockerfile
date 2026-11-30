@@ -309,6 +309,8 @@ COPY --from=nova *.md *.sh LICENSE CC-BY-SA-4.0 ldraw-agent /opt/ldraw-nova/
 COPY --from=nova tools/build_set_catalog.py /opt/ldraw-nova/tools/build_set_catalog.py
 # The CaDA set-list fetcher: tests/test_fetch_cada_sets.py imports it (parsing only, no network)
 COPY --from=nova tools/fetch_cada_sets.py /opt/ldraw-nova/tools/fetch_cada_sets.py
+# The template-candidate ranker: tests/test_derive_template_candidates.py loads it
+COPY --from=nova tools/derive_template_candidates.py /opt/ldraw-nova/tools/derive_template_candidates.py
 # tests/test_fetch_cada_sets.py reads .gitignore; tests/test_templates.py reads the backend's registry-dump source
 COPY --from=nova .gitignore /opt/ldraw-nova/.gitignore
 COPY --from=nova app/web/backend/generator_bridge.py /opt/ldraw-nova/app/web/backend/generator_bridge.py
