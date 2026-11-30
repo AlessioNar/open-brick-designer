@@ -16,15 +16,15 @@ Open Brick Designer is a web app for designing LEGO© models as [LDraw](https://
 - **Ontology:** roles, build components and validity rules are RDF (SKOS, OWL, SHACL) in `ontology/`, published as Turtle in [docs/ns/](docs/ns/) with a [SPARQL cookbook](docs/ontology/SPARQL.md).
 - **LLM providers:** Anthropic, OpenAI, Mistral and OpenRouter via LiteLLM, with per-request cost tracking.
 
-How it all fits together is in [docs/system/](docs/system/README.md). Plans and their status are in [docs/plans/](docs/plans/README.md); open work is tracked in [GitHub issues](https://github.com/AlessioNar/ldraw-nova/issues).
+How it all fits together is in [docs/system/](docs/system/README.md). Plans and their status are in [docs/plans/](docs/plans/README.md); open work is tracked in [GitHub issues](https://github.com/AlessioNar/open-brick-designer/issues).
 
 ## Installation
 
 You need [Git](https://git-scm.com/downloads) and [Docker](https://docs.docker.com/get-started/get-docker/). The first build takes a while and needs about 5 GB of disk.
 
 ```bash
-git clone https://github.com/AlessioNar/ldraw-nova.git
-cd ldraw-nova/app
+git clone https://github.com/AlessioNar/open-brick-designer.git
+cd open-brick-designer/app
 docker compose build
 docker compose up -d
 ```
