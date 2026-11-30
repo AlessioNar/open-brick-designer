@@ -6,7 +6,7 @@ import shutil
 import pytest
 
 from ldraw_tools import importers, partslist_reader as reader
-from tests.test_bricklink_import import FIX, fixture_maps  # noqa: F401  (autouse: small colour and part tables)
+from test_bricklink_import import FIX, fixture_maps  # noqa: F401  (autouse: small colour and part tables)
 
 PAGE = ["Parts list C590I3W", "3x  3001  Brick 2 x 4  Red", "12x 3023 Plate 1 x 2 Light Bluish Gray", "4x 99999 Mystery thing Blue",
         "2 3020 Plate 2 x 4 Black", "x 5 3069b Tile 1 x 2 White"]
