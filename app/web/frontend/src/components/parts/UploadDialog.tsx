@@ -136,6 +136,7 @@ export default function UploadDialog({ onClose, onChanged, sources, replaceId = 
   const [diff, setDiff] = useState<ImportDiff | null>(null);
   const [diffBusy, setDiffBusy] = useState(false);
   const [result, setResult] = useState<{ inventory: Inventory; summary: string } | null>(null);
+  const [pendingColours, setPendingColours] = useState(false);     // colour picks the person has not assigned yet: importing now would drop them
   const input = useRef<HTMLInputElement>(null);
   const busy = phase === "reading" || phase === "committing";
 
@@ -245,13 +246,13 @@ export default function UploadDialog({ onClose, onChanged, sources, replaceId = 
             {replaceable.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
       </fieldset>
       {target && (diff ? <DiffView diff={diff} /> : diffBusy ? <p className="muted"><span className="spinner" aria-hidden /> Comparing…</p> : null)}
-      {p ? <PileometerSummary report={preview.report} onApply={async choice => { await read(choice); }} /> : null}
+      {p ? <PileometerSummary report={preview.report} onApply={async choice => { await read(choice); }} onPending={setPendingColours} /> : null}
       <ImportReportView report={preview.report} hideFamilies />
       {error && <div className="banner error" role="alert">{error}</div>}
       <div className="form-actions">
         <button type="button" disabled={busy} onClick={() => { setPhase("form"); setPreview(null); setDiff(null); }}>Back</button>
         <button type="button" disabled={busy} onClick={onClose}>Cancel</button>
-        <button type="button" className="primary" autoFocus disabled={busy || (!target && !name.trim()) || (!!target && !diff)} onClick={() => void commit()}>
+        <button type="button" className="primary" autoFocus disabled={busy || pendingColours || (!target && !name.trim()) || (!!target && !diff)} title={pendingColours ? "Press Assign colours first" : undefined} onClick={() => void commit()}>
           {phase === "committing" ? "Importing…" : target ? "Replace the list" : "Import"}</button>
       </div>
     </>}
