@@ -42,6 +42,8 @@ def test_prototypes_ship_and_register():
     text = templates.digest()
     assert 'swap_' not in text and 'include_' not in text and 'colours:colour_' in text      # the digest lists sizes and colours only
     assert all(i in text for i in IDS) and 'template' in text and max(len(line) for line in text.splitlines()) < 700      # one short line per template
+    derived = [t.id for t in templates.REGISTRY.values() if tuple(t.families) == ('generic',)]
+    assert not any(f'{i} |' in text for i in derived)      # derived templates stay out of the prompt (they would triple it)
 
 
 def test_defaults_reproduce_the_source_exactly():

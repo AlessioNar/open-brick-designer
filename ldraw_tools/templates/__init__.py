@@ -113,8 +113,12 @@ def candidates(family=None, kind=None):
 
 
 def digest():
-    """Compact registry text for the understanding prompt, one line per template."""
-    return '\n'.join(digest_line(_compact(t)) + ' | template' for t in REGISTRY.values())
+    """Compact registry text for the understanding prompt, one line per template.
+
+    Derived templates (family "generic", kind = a clipped description) are left out: they name no family or kind the
+    model could choose, and a hundred of them would triple the prompt. They stay in REGISTRY, so matching is unchanged."""
+    return '\n'.join(digest_line(_compact(t)) + ' | template' for t in REGISTRY.values()
+                     if tuple(t.families) != ('generic',))
 
 
 def _compact(template):
