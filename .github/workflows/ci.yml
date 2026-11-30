@@ -57,6 +57,22 @@ jobs:
         working-directory: .
         run: python tools/models_pack.py verify --packed-only
 
+  # Keeps the repo from growing (issue #240): a pull request may not add a file over 1 MB or a new
+  # image unless tools/repo-size-allowlist.txt says so.
+  size:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4.2.2
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5.6.0
+        with:
+          python-version: "3.13"
+      - run: pip install pytest && python -m pytest tests/test_repo_size_guard.py -q -p no:cacheprovider
+      - run: python tools/check_repo_size.py "origin/${{ github.base_ref }}"
+
   # The ontology (ontology/*.ttl) is the source of truth; everything generated from
   # it must be committed in sync. Toolkit-only deps, so a job of its own.
   ontology:
