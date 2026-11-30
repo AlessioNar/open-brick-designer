@@ -25,7 +25,7 @@ export default function ReservedView({ version, onChanged }: { version: number; 
   return <div className="reserved-view">
     {error && <div className="banner error" role="alert">{error}</div>}
     <p className="muted">Parts held by models and sets you built do not count as free in the editor palette and in "What can I build?". Releasing them makes them free again.</p>
-    {empty && <p className="muted">Nothing is reserved. Use "I built this" on a model in <Link to="/models">My Builds</Link>, or add a set as built.</p>}
+    {empty && <p className="muted">Nothing is reserved. Use "I built this" on a model in <Link to="/builds">My Builds</Link>, or add a set as built.</p>}
     {data.reservations.length > 0 && <>
       <h2>Models</h2>
       <ul className="reserved-list">{data.reservations.map(r => <li key={r.id}>
