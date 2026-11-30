@@ -1,0 +1,4 @@
+# Paths (prefixes) the size guard in tools/check_repo_size.py lets through, one per line.
+# Add a line only for files that are really needed, and explain in the PR.
+app/web/frontend/public/fonts/
+img/
