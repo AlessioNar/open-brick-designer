@@ -108,7 +108,10 @@ def test_backend_set_catalogue_reader_matches_ldraw_tools_sets(tmp_path, monkeyp
     except Exception as exc:                      # the backend needs its own packages (fastapi settings imports): run it in the image
         pytest.skip(f"backend modules unavailable here: {exc}")
     theirs, mine = sets.read_catalog(path), module.Catalog(path.read_bytes())
-    assert mine.sets == theirs.sets and mine.meta == theirs.meta
+    # the backend adds brand and number (other brands' sets share its catalogue, #110); the rest must match exactly
+    assert all(s["brand"] == "LEGO" and s["number"] == s["set_num"] for s in mine.sets)
+    assert [{k: v for k, v in s.items() if k not in ("brand", "number")} for s in mine.sets] == theirs.sets
+    assert mine.meta == theirs.meta
     for s in theirs.sets:
         assert mine.lines(s["set_num"]) == theirs.lines(s["set_num"])
     assert [s["set_num"] for s in mine.search("racer")] == [s["set_num"] for s in sets.search_sets("racer", catalog=theirs)]
