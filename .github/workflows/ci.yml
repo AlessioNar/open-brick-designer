@@ -150,12 +150,13 @@ jobs:
       # checkout over the toolkit copy at /opt/ldraw-nova, which has the uv
       # environment. That environment is built --no-dev, so add the `test` extra
       # (pytest) first. pytest's cache is off because the mount is read-only.
+      # test_repo_size_guard.py needs tools/check_repo_size.py, which the image leaves out; the size job runs it.
       - name: Root tests
         run: |
           docker run --rm --init -v "$PWD/tests:/opt/ldraw-nova/tests:ro" -v "$PWD/test-logs:/logs" "$IMAGE" bash -euo pipefail -c '
             cd /opt/ldraw-nova
             uv sync --locked --extra test --python python3.14
-            uv run --no-sync pytest -q -p no:cacheprovider 2>&1 | tee /logs/root.log
+            uv run --no-sync pytest -q -p no:cacheprovider --ignore=tests/test_repo_size_guard.py 2>&1 | tee /logs/root.log
           '
 
       # Failure output is in the job log too; the files are for diffing across runs.
