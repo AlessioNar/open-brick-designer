@@ -73,7 +73,7 @@ Remote fetching is **on by default** (decided on issue #111) so pictures appear 
 
 | Page | Route | What it shows |
 |---|---|---|
-| My Sets | `/sets` | Tab **Sets**: a card per owned set with picture, brand, state and on-hand or missing counts; search, brand and state filters and a sort (name, year, completeness); the picture-fetch checkbox; "+ Add a set". Tab **Built & reserved**: built sets and "I built this" model reservations. Tab **What can I build?**: the ranking of bundled models |
+| My Sets | `/sets` | Tab **Sets**: a card per owned set with picture, brand, state and on-hand or missing counts; the place it is kept; search, brand, state and place filters and a sort (name, year, completeness); the picture-fetch checkbox; "+ Add a set". Tab **Built & reserved**: built sets and "I built this" model reservations. Tab **What can I build?**: the ranking of bundled models |
 | Set detail | `/sets/:id` | Large picture, name, brand, number, year, theme, state, copies; every part with needed, on hand and missing; group by colour or category; "only missing" filter; wanted-list download of what is missing; replace or remove picture; Import parts (manual sets); Export; History; Remove |
 | Home | `/` | A "My Sets" tile with a one-line summary |
 

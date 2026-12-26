@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { collectionApi, inventoryApi, reservationsApi, type Inventory } from "../api";
 import ExportDialog from "../components/parts/ExportDialog";
 import SourceHistory from "../components/parts/SourceHistory";
+import PlaceInput from "../components/parts/PlaceInput";
 import UploadDialog from "../components/parts/UploadDialog";
 import PartThumb from "../components/parts/PartThumb";
 import { colourHex } from "../ldrawColours";
@@ -111,6 +112,7 @@ export default function SetDetail() {
           {s.missing > 0 ? <> · <strong className="warn-text">{s.missing.toLocaleString()} missing</strong> in {missingLines} lines</> : " · nothing missing"}
           {built && <span className="muted small"> · {s.reserved.toLocaleString()} held by this set</span>}
         </p>
+        <PlaceInput key={s.place} id={s.id} name={s.name} place={s.place} places={[]} onSaved={() => changed(`Place of ${s.name} saved`)} onError={setError} />
         {s.dropped_pieces > 0 && <p className="muted small">
           {s.dropped_pieces.toLocaleString()} piece(s) of this set have no LDraw part and are not listed here, so the counts above leave them out.
         </p>}

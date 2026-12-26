@@ -193,6 +193,11 @@ def test_cli_roundtrip(tmp_path, official):
     show = json.loads(run_cli("inventory", "show", "my-set", "--store", str(store), "--json").stdout)
     assert show["distinct_parts"] >= 1
     found = json.loads(run_cli("inventory", "search", "My Set", "3001", "--store", str(store), "--json").stdout)
+    built = json.loads((store / "my-set.json").read_text()) | {"id": "built", "name": "built", "kind": "set", "set": {"state": "built"}}
+    (store / "built.json").write_text(json.dumps(built))
+    free = json.loads(run_cli("inventory", "search", "my-set,built", "3001", "--store", str(store), "--json", "--available").stdout)
+    assert [m["qty"] for m in free["matches"]] == [m["qty"] for m in found["matches"]]      # the built set adds nothing
+    (store / "built.json").unlink()
     assert found["matches"] and found["matches"][0]["part"] == "3001"
     model = tmp_path / "m.mpd"
     model.write_text(mpd(ref("3001.dat", 4) + "\n" + ref("3001.dat", 4, "100 0 0") + "\n" + ref("3001.dat", 4, "200 0 0")

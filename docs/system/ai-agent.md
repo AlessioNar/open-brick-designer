@@ -268,7 +268,7 @@ A coding agent such as Claude Code can work on your builds without the agent des
 | Tool | What it does |
 |---|---|
 | `find_parts` | Searches the LDraw parts library |
-| `my_parts` | Searches the bricks you own, across all your lists |
+| `my_parts` | Searches the bricks you have free: parts of built sets and models are left out unless `include_built`; `place` limits it to one place |
 | `list_builds`, `create_build` | The builds and their ids; a new empty build |
 | `read_build` | The draft's revision and parts; opens a draft when there is none |
 | `edit_build` | One batch of edits as one undoable step; refused when the draft changed since it was read |

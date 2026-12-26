@@ -6,7 +6,9 @@
 .inventory-card h2 { font-size: 16px; }
 .inventory-card p { margin: 0; }
 .inventory-pieces { margin-top: 8px; font-size: 15px; }
-.card-actions { display: flex; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 12px; }
+.place-input { display: flex; align-items: center; gap: 8px; margin-top: 8px; max-width: 320px; }
+.place-input input { flex: 1; min-width: 0; padding: 4px 8px; }
+.card-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 12px; }
 .parts-empty-state { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: 560px; }
 .parts-empty-state p { margin: 0; }
 .rename-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; flex: 1; min-width: 0; }

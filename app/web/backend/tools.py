@@ -379,7 +379,8 @@ async def t_my_parts(ctx: ToolContext, query: str = "", colour: int | None = Non
         raise ToolError("query must be a string and limit an integer")
     limit = max(1, min(limit, parts_steering.MAX_SEARCH_RESULTS))
     argv = ["./ldraw-agent", "inventory", "search", parts_steering.id_list(chosen), "--limit", str(limit + 1), "--json",
-            *collection_store.cli_store_args(), *(["--colour", str(colour)] if colour is not None else [])]
+            *collection_store.cli_store_args(), *(["--colour", str(colour)] if colour is not None else []),
+            *(["--available"] if ctx.options.get("free_only") else [])]
     if query.strip():
         argv += ["--", query.strip()[:200]]               # after --: a query starting with "-" is not an option
     run = await run_command(ctx, argv, 120)

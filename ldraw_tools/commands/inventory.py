@@ -79,12 +79,14 @@ def register(commands):
     p.add_argument("query", nargs="?", default="")
     p.add_argument("--colour", type=int, help="LDraw colour code")
     p.add_argument("--limit", type=positive, default=50)
+    p.add_argument("--available", action="store_true", help="Count only what is free: owned minus built sets and reservations")
     common(p)
     p = sub.add_parser("check", help="Compare a model's physical BOM with inventories")
     p.add_argument("model")
     p.add_argument("name", help="Inventory name, or several separated by commas")
     p.add_argument("--mode", choices=["prefer", "only"], default="prefer", help="only: exit 1 when the inventory is short")
     p.add_argument("--report", help="Also write the JSON report to this file (--json prints it; stdout may be truncated for big models)")
+    p.add_argument("--available", action="store_true", help="Count only what is free: owned minus built sets and reservations")
     common(p)
     p = sub.add_parser("buildable", help="Rank the bundled set models by how much of each the inventories cover")
     p.add_argument("name", nargs="?", help="Inventory name, or several separated by commas")
@@ -262,9 +264,9 @@ def run(args, library, parts):
     if not args.name:
         raise ValueError("Name at least one inventory")
     invs = [load_inventory(store, n.strip()) for n in args.name.split(",") if n.strip()]
+    if getattr(args, "available", False):
+        invs = [available_inventory(invs, store / ".collection-reservations.json")]
     if action == "buildable":
-        if args.available:
-            invs = [available_inventory(invs, store / ".collection-reservations.json")]
         report = buildable_report(args, parts, invs)
         if args.report:
             atomic_write(args.report, dumps(report) + "\n")

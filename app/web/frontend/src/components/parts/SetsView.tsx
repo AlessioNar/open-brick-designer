@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { setsApi, type OwnedSet, type SetImageSettings } from "../../api";
+import { inventoryApi, setsApi, type OwnedSet, type SetImageSettings } from "../../api";
+import PlaceInput from "./PlaceInput";
 import type { OnChanged } from "./changes";
 
 type Sort = "name" | "year" | "complete";
@@ -18,6 +19,7 @@ export default function SetsView({ version, onChanged, onAdd }:
   const [query, setQuery] = useState("");
   const [brand, setBrand] = useState("");
   const [state, setState] = useState("");
+  const [place, setPlace] = useState("");
   const [sort, setSort] = useState<Sort>("name");
   const pick = useRef<HTMLInputElement>(null);
   const target = useRef<OwnedSet | null>(null);
@@ -26,13 +28,14 @@ export default function SetsView({ version, onChanged, onAdd }:
   useEffect(() => { setsApi.imageSettings().then(setImages, () => {}); }, []);
 
   const brands = useMemo(() => [...new Set((sets ?? []).map(s => s.brand))].sort(), [sets]);
+  const places = useMemo(() => [...new Set((sets ?? []).map(s => s.place).filter(Boolean))].sort(), [sets]);
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = (sets ?? []).filter(s => (!brand || s.brand === brand) && (!state || s.state === state)
+    const list = (sets ?? []).filter(s => (!brand || s.brand === brand) && (!state || s.state === state) && (!place || s.place === place)
       && (!q || s.name.toLowerCase().includes(q) || s.set_num.toLowerCase().includes(q) || s.source_name.toLowerCase().includes(q)));
     return list.sort((a, b) => sort === "year" ? b.year - a.year || a.name.localeCompare(b.name)
       : sort === "complete" ? share(a) - share(b) || a.name.localeCompare(b.name) : a.name.localeCompare(b.name));
-  }, [sets, query, brand, state, sort]);
+  }, [sets, query, brand, state, place, sort]);
 
   async function toggleFetch(on: boolean) {
     setBusy("fetch");
@@ -48,6 +51,13 @@ export default function SetsView({ version, onChanged, onAdd }:
   async function removePhoto(s: OwnedSet) {
     setBusy(s.id);
     try { await setsApi.removeImage(s.id); setStamp(Date.now()); setError(""); } catch (e) { setError((e as Error).message); } finally { setBusy(""); }
+  }
+  async function remove(s: OwnedSet) {
+    const what = s.copies > 1 ? `all ${s.copies} copies of "${s.name}" and their` : `"${s.name}" and its`;
+    if (!confirm(`Remove ${what} parts from your collection?\n\nThe history goes too. This cannot be undone.`)) return;
+    setBusy(s.id);
+    try { await inventoryApi.remove(s.id); setError(""); onChanged(`${s.name} removed`); }
+    catch (e) { setError((e as Error).message); } finally { setBusy(""); }
   }
 
   return <section aria-label="My sets">
@@ -69,6 +79,8 @@ export default function SetsView({ version, onChanged, onAdd }:
           <option value="">All brands</option>{brands.map(b => <option key={b}>{b}</option>)}</select>
         <select aria-label="State" value={state} onChange={e => setState(e.target.value)}>
           <option value="">Built and taken apart</option><option value="built">Built</option><option value="parts">Parts</option></select>
+        {places.length > 0 && <select aria-label="Place" value={place} onChange={e => setPlace(e.target.value)}>
+          <option value="">All places</option>{places.map(p => <option key={p}>{p}</option>)}</select>}
         <select aria-label="Sort by" value={sort} onChange={e => setSort(e.target.value as Sort)}>
           {SORTS.map(o => <option key={o.id} value={o.id}>Sort: {o.label}</option>)}</select>
       </div>
@@ -86,9 +98,11 @@ export default function SetsView({ version, onChanged, onAdd }:
         </p>
         <p className="inventory-pieces"><strong>{s.on_hand.toLocaleString()}</strong> of {s.pieces.toLocaleString()} pieces on hand</p>
         {s.state === "built" && s.reserved > 0 && s.missing === 0 && <p className="muted small">All {s.reserved.toLocaleString()} reserved by this build</p>}
+        <PlaceInput key={s.place} id={s.id} name={s.name} place={s.place} places={places} onSaved={() => onChanged(`Place of ${s.name} saved`)} onError={setError} />
         <div className="card-actions">
           <button type="button" disabled={busy === s.id} onClick={() => { target.current = s; pick.current?.click(); }}>Upload photo</button>
           <button type="button" disabled={busy === s.id} aria-label={`Remove the photo of ${s.name}`} onClick={() => void removePhoto(s)}>Remove photo</button>
+          <button type="button" className="danger-text" disabled={busy === s.id} aria-label={`Remove the set ${s.name}`} onClick={() => void remove(s)}>Remove set</button>
         </div>
       </article>)}</div>
     </>}

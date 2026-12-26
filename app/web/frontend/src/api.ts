@@ -251,7 +251,7 @@ export function timeAgo(seconds: number): string {
 export type PartsMode = "off" | "prefer" | "only";
 
 export type Inventory = {
-  id: string; name: string; created_at: number; source_filename: string | null;
+  id: string; name: string; place: string; created_at: number; source_filename: string | null;
   distinct_parts: number; distinct_colours: number; total_pieces: number; spare_pieces: number;
   unmapped_parts: number; unmapped_colours: number;
   review_items?: number; review_pieces?: number; // colour-family pieces waiting for a colour; not in total_pieces
@@ -315,6 +315,8 @@ export const inventoryApi = {
   },
   rename: (id: string, name: string) =>
     request<{ inventory: Inventory }>(`/api/inventories/${encodeURIComponent(id)}`, { method: "PATCH", body: json({ name }) }),
+  setPlace: (id: string, place: string) =>
+    request<{ inventory: Inventory }>(`/api/inventories/${encodeURIComponent(id)}`, { method: "PATCH", body: json({ place }) }),
   remove: (id: string) => request<{ ok: true }>(`/api/inventories/${encodeURIComponent(id)}`, { method: "DELETE" }),
   /** The ranked list, or the cache build's progress (HTTP 202) while the bundled models' parts lists are still being scanned. */
   buildable: (q: BuildableQuery) => {
@@ -449,7 +451,7 @@ export type Reservation = {
 };
 /** An owned set as GET /api/sets returns it: brand, picture, copies and piece counts (on_hand + missing = pieces). */
 export type OwnedSet = {
-  id: string; source_name: string; set_num: string; name: string; year: number; theme: string; num_parts: number;
+  id: string; source_name: string; place: string; set_num: string; name: string; year: number; theme: string; num_parts: number;
   brand: string; image: string; copies: number; state: "parts" | "built"; pieces: number; distinct_parts: number;
   reserved: number; missing: number; on_hand: number;
 };

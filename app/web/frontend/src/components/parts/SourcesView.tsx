@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { inventoryApi, timeAgo, type Inventory } from "../../api";
+import PlaceInput from "./PlaceInput";
 import SourceHistory from "./SourceHistory";
 import type { OnChanged } from "./changes";
 
@@ -15,6 +16,7 @@ function describe(s: Inventory): string {
 /** Every list that adds up to the collection: what it holds, where it came from, its history, replace by a newer file. */
 export default function SourcesView({ sources, version, onShow, onReplace, onChanged, onRemoved }:
   { sources: Inventory[]; version: number; onShow: (id: string) => void; onReplace: (id: string) => void; onChanged: OnChanged; onRemoved: () => void }) {
+  const places = [...new Set(sources.map(s => s.place).filter(Boolean))].sort();
   const [history, setHistory] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -35,6 +37,7 @@ export default function SourcesView({ sources, version, onShow, onReplace, onCha
       <p className="muted small">{s.distinct_parts.toLocaleString()} distinct parts · {s.distinct_colours.toLocaleString()} colours</p>
       {(s.review_pieces ?? 0) > 0 && <p className="small"><span className="badge warn">{s.review_pieces!.toLocaleString()} maybe</span></p>}
       {(s.unmapped_parts > 0 || s.unmapped_colours > 0) && <p className="small"><span className="badge warn">{s.unmapped_parts + s.unmapped_colours} unrecognised</span></p>}
+      {!s.virtual && <PlaceInput key={s.place} id={s.id} name={s.name} place={s.place} places={places} onSaved={() => onChanged(`Place of ${s.name} saved`)} onError={setError} />}
       <div className="card-actions source-actions">
         <button type="button" onClick={() => onShow(s.id)} disabled={s.total_pieces === 0 && !s.review_pieces}>Show parts</button>
         {((s.kind ?? "import") === "import" || (s.kind === "set" && s.set?.manual)) && !s.virtual && <button type="button" onClick={() => onReplace(s.id)}>{s.kind === "set" ? "Import parts" : "Replace file"}</button>}

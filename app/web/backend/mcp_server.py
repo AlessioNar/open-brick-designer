@@ -26,8 +26,8 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 import builds
-import collection_store
 import editor_tools
+import inventories
 import ldraw
 import sandbox
 import tools
@@ -47,6 +47,7 @@ Small change to a build: read_build, then edit_build.
 House, car or other common subject: list_generators, then run_generator.
 Your own design: create_build if needed, run_script to write an .mpd under output/, check_model, render_model and look at \
 the images, repair, then propose_model with its path. The person keeps or discards the proposal in the app.
+Building from the person's own bricks: my_parts first. Use only free parts, never those of a built set unless told to.
 A slow call answers with a job id instead of its result: call wait_for with it.
 Passing the checks does not prove that a model can be built."""
 
@@ -208,18 +209,38 @@ async def run_generator(build_id: str, generator: str, params: dict[str, Any]) -
         shutil.rmtree(folder, ignore_errors=True)
 
 
-async def my_parts(query: str = "", colour: int | None = None, limit: int = 40) -> dict[str, Any]:
-    """The bricks the person owns, across all lists in My Parts: part number, LDraw colour code, quantity, description.
-    query: words of the description or a part number; empty lists the most owned."""
+async def my_parts(query: str = "", colour: int | None = None, limit: int = 40, place: str = "",
+                   include_built: bool = False) -> dict[str, Any]:
+    """The bricks the person has free to build with: part number, LDraw colour code, quantity, description.
+    query: words of the description or a part number; empty lists the most owned. The answer names the lists counted (id,
+    place). Parts of built sets and models are left out; include_built counts them too: only when the person says that a set
+    may be taken apart. place: count only the lists kept there; parts in different places are hard to bring together, so
+    when the lists span several, ask which to use. To check a finished model, in run_script: ./ldraw-agent inventory check
+    output/model.mpd ID,ID --mode only --available"""
     store = get_store()
-    ids = await asyncio.to_thread(collection_store.source_ids)
-    if not ids:
+    lists = await asyncio.to_thread(inventories.list_inventories)
+    if not lists:
         raise ToolError("The person has no parts lists in My Parts")
+    places = sorted({i["place"] for i in lists if i["place"]})
+    if place.strip():
+        lists = [i for i in lists if i["place"].casefold() == place.strip().casefold()]
+        if not lists:
+            raise ToolError(f"No parts list is kept in {place.strip()!r}. Places: {', '.join(places) or 'none set'}")
+    built = [i for i in lists if (i.get("set") or {}).get("state") == "built"]
+    if not include_built:
+        lists = [i for i in lists if i not in built]
+        if not lists:
+            raise ToolError("Every list here is a built set, so no part is free. Ask before taking a set apart")
+    ids = [i["id"] for i in lists]
     # An id no build can have (slugs never hold "--"), so its work folder never shows in My Builds.
     ctx = tools.ToolContext(chat_id=store.build_key("mcp--parts"), store=store, emit=lambda *_: None,
-                            options={"parts_mode": "prefer", "inventory_ids": ids})
+                            options={"parts_mode": "prefer", "inventory_ids": ids, "free_only": not include_built})
     try:
-        return json.loads((await tools.t_my_parts(ctx, query, colour, limit)).content)
+        found = json.loads((await tools.t_my_parts(ctx, query, colour, limit)).content)
+        found["inventories"] = [{"id": i["id"], "name": i["name"], "place": i["place"]} for i in lists]
+        if built and not include_built:
+            found["built_sets_left_out"] = [i["name"] for i in built]
+        return found
     except tools.ToolError as exc:
         raise ToolError(str(exc)) from None
 

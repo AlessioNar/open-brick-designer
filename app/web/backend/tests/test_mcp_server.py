@@ -172,6 +172,31 @@ def test_my_parts(client, token, monkeypatch):
         assert client.delete(f"/api/inventories/{made.json()['inventory']['id']}").status_code == 200
 
 
+def test_my_parts_leaves_built_sets_alone_and_knows_places(client, token):
+    ids = []
+    try:
+        for name, qty in (("Here parts", 7), ("There parts", 5)):
+            made = client.post("/api/inventories", json={"name": name, "csv": f"Part,Color,Quantity\n3001,4,{qty}\n"})
+            ids.append(made.json()["inventory"]["id"])
+        assert client.patch(f"/api/inventories/{ids[1]}", json={"place": " Rome "}).json()["inventory"]["place"] == "Rome"
+        assert client.patch(f"/api/inventories/{ids[1]}", json={}).status_code == 422
+        built = collection_store.load_copy(ids[0])
+        built |= {"kind": "set", "set": {"set_num": "1-1", "name": "Built", "state": "built", "copies": 1}}
+        collection_store.save(built)
+
+        def owned(**args):
+            failed, got = call(client, "my_parts", query="3001", **args)
+            return got if failed else sum(m["qty"] for m in got["matches"])
+        assert owned() == 5 and owned(include_built=True) == 12
+        assert owned(place="rome") == 5 and "Places: Rome" in owned(place="Paris")
+        found = call(client, "my_parts")[1]
+        assert found["built_sets_left_out"] == ["Here parts"] and [i["place"] for i in found["inventories"]] == ["Rome"]
+        assert client.patch(f"/api/inventories/{ids[1]}", json={"place": ""}).json()["inventory"]["place"] == ""
+    finally:
+        for source in ids:
+            client.delete(f"/api/inventories/{source}")
+
+
 def test_a_slow_call_goes_on_and_is_picked_up_once(client, token, monkeypatch):
     slug = call(client, "create_build", title="Slow")[1]["id"]
     monkeypatch.setattr(mcp_server, "WAIT_SECONDS", 0.2)

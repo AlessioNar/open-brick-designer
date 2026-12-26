@@ -37,7 +37,7 @@ def detail(source_id: str) -> dict:
     pieces = sum(x["needed"] for x in rows)
     missing = sum(x["missing"] for x in rows)
     return {"set": {**record, "image": record["image"] or set_images.image_url(record["set_num"]), "id": source_id,
-                    "source_name": data.get("name", source_id), "pieces": pieces, "distinct_parts": len({x["part"] for x in rows}),
+                    "source_name": data.get("name", source_id), "place": data.get("place") or "", "pieces": pieces, "distinct_parts": len({x["part"] for x in rows}),
                     "reserved": pieces if built else 0, "missing": missing, "on_hand": pieces - missing,
                     "warnings": data.get("warnings") or []},
             "rows": rows}

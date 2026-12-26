@@ -522,6 +522,8 @@ def replace_source(source_id: str, new: dict, raw: bytes, name: str | None = Non
         data["id"], data["created_at"] = source_id, old.get("created_at", time.time())
         data["name"] = name or old.get("name", source_id)
         data["source_filename"] = f"{source_id}.csv"
+        if old.get("place"):
+            data["place"] = old["place"]
         if _is_manual_set(old):                       # a set added by hand keeps its identity; the file only brings the parts
             copies = int(old["set"].get("copies") or 1)
             for r in data["rows"]:
@@ -747,7 +749,7 @@ def owned_sets() -> list[dict]:
             for r in rows:
                 key = (reservations.part_key(r["part"]), int(r["colour"]))
                 missing += min(int(r["qty"]), max(0, reserved.get(key, 0) - owned.get(key, 0)))
-        found.append({**record, "image": record["image"] or set_images.image_url(record["set_num"]), "id": sid, "source_name": data.get("name", sid), "pieces": pieces,
+        found.append({**record, "image": record["image"] or set_images.image_url(record["set_num"]), "id": sid, "source_name": data.get("name", sid), "place": data.get("place") or "", "pieces": pieces,
                       "distinct_parts": len({r["part"] for r in rows}), "reserved": pieces if built else 0,
                       "missing": missing, "on_hand": pieces - missing})
     return found

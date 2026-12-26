@@ -5,7 +5,7 @@ export type SetRow = {
   needed: number; owned: number; reserved: number; missing: number; on_hand: number;
 };
 export type OwnedSetDetail = {
-  id: string; source_name: string; set_num: string; number: string; brand: string; name: string; year: number; theme: string;
+  id: string; source_name: string; place: string; set_num: string; number: string; brand: string; name: string; year: number; theme: string;
   image: string; copies: number; state: "parts" | "built"; num_parts: number; dropped_pieces: number; warnings: string[];
   pieces: number; distinct_parts: number; reserved: number; missing: number; on_hand: number;
 };

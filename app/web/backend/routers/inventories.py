@@ -28,7 +28,8 @@ class FamilyColours(BaseModel):
 
 
 class InventoryPatch(BaseModel):
-    name: str
+    name: Optional[str] = None
+    place: Optional[str] = None
 
 
 def failure(exc: InventoryError) -> HTTPException:
@@ -81,9 +82,15 @@ def inventories_get(inventory_id: str, query: str = "", colour: Optional[int] = 
 
 
 @router.patch("/api/inventories/{inventory_id}")
-def inventories_rename(inventory_id: str, body: InventoryPatch):
+def inventories_patch(inventory_id: str, body: InventoryPatch):
+    if body.name is None and body.place is None:
+        raise HTTPException(422, "Give a name or a place")
     try:
-        return {"inventory": inventories.rename(inventory_id, body.name)}
+        if body.name is not None:
+            done = inventories.rename(inventory_id, body.name)
+        if body.place is not None:
+            done = inventories.set_place(inventory_id, body.place)
+        return {"inventory": done}
     except InventoryError as exc:
         raise failure(exc) from None
 

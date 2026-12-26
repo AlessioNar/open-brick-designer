@@ -168,7 +168,7 @@ def summary(data: dict) -> dict:
         "kind": data.get("kind") or "import", "schema": data.get("schema", 1),
         **({"set": set_info} if isinstance(set_info, dict) else {}),
         **({"origin": data["origin"]} if isinstance(data.get("origin"), dict) else {}),
-        "id": data["id"], "name": data.get("name", data["id"]), "created_at": data.get("created_at", 0.0),
+        "id": data["id"], "name": data.get("name", data["id"]), "place": data.get("place") or "", "created_at": data.get("created_at", 0.0),
         "source_filename": data.get("source_filename") or None,
         "distinct_parts": len({r["part"] for r in rows}), "distinct_colours": len({r["colour"] for r in rows}),
         "total_pieces": sum(r["qty"] for r in rows), "spare_pieces": int(data.get("import", {}).get("spare_pieces", 0)),
@@ -214,6 +214,17 @@ def rename(inventory_id: str, name: str) -> dict:
         if _name_taken(name, exclude=inventory_id):
             raise InventoryError(409, f"An inventory called {name!r} already exists")
         data["name"] = name
+        _store().save(data)
+    return summary(data)
+
+
+def set_place(inventory_id: str, place: str) -> dict:
+    """Where the pieces are (a house, a room), in the owner's words; empty removes it."""
+    place = clean_name(place) if place.strip() else ""
+    with _lock:
+        data = {k: v for k, v in _store().load(inventory_id).items() if k != "place"}
+        if place:
+            data["place"] = place
         _store().save(data)
     return summary(data)
 

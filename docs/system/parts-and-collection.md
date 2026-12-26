@@ -77,6 +77,10 @@ Owning a part and having it free are different. **Available = owned minus reserv
 
 Reserving never changes a source. Releasing deletes the reservation, and taking a set apart only flips its `state` back to `parts`. A reservation may exceed what is owned (parts lost since); that shows as "short by N" in **Built & reserved** (a tab on the My Sets page). Reservations are stored per model file, and reserving the same file again replaces the old one. `reservations.py` also computes **shortage lists**: for a model, what it needs, what is owned, reserved and available, what is missing, which other owned colours of the same part could substitute (mode `substitute`), and how many pieces are only "maybe". A shortage list can be downloaded as text or CSV, or exported as a wanted list (below).
 
+### Places
+
+Every set and parts list can say where it is kept: `place`, the owner's own words ("Bruxelles"), set on its card or with `PATCH /api/inventories/{id}`. It is stored as a key of the source, so it survives a re-import. My Sets can be filtered by it. An agent's `my_parts` names the place of each list and can count one place only. The other totals (collection, parts check, "What can I build") still add up every place.
+
 ### What can I build
 
 `GET /api/inventories/buildable` ranks the **bundled reference models** (the set models shipped with the app, about 1,800 of them) by how much of each the collection covers. The ranking is done by the toolkit (`ldraw_tools/buildable.py`); the backend (`buildable.py`) runs it and manages the cache.
