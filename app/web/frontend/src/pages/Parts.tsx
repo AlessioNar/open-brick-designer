@@ -115,7 +115,7 @@ export default function Parts() {
 
   return <div className="page parts-page">
     <header className="page-head"><div><h1>My Parts</h1>
-      <p className="muted">Your collection: every source added together. In a chat, choose Prefer or Only my parts and the agent designs with them.</p></div>
+      <p className="muted">Your collection: every source added together. Your coding agent can design with what is free.</p></div>
       <div className="head-actions">
         <button type="button" disabled={!real.length} onClick={() => setDialog({ kind: "export", scope: "collection", name: "your collection" })}>Export</button>
         <AddPartsMenu onPick={way => setDialog({ kind: way })} /></div></header>

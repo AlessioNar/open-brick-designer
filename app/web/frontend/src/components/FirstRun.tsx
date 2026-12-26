@@ -1,6 +1,5 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
-import { api } from "../api";
 
 const DISMISS_KEY = "obd.firstRun.dismissed";
 
@@ -8,17 +7,14 @@ const readDismissed = () => { try { return localStorage.getItem(DISMISS_KEY) ===
 
 type Props = { hasParts: boolean | null; hasBuilds: boolean | null };
 
-/** A short checklist on Home: add a key, add parts, first build. It hides itself once all three are done or dismissed. */
+/** A short checklist on Home: add parts, first build. It hides itself once both are done or dismissed. */
 export default function FirstRun({ hasParts, hasBuilds }: Props) {
-  const [hasKey, setHasKey] = useState<boolean | null>(null);
   const [dismissed, setDismissed] = useState(readDismissed);
-  useEffect(() => { api.providerKeys().then((r) => setHasKey(Object.values(r.keys ?? {}).some(Boolean))).catch(() => setHasKey(null)); }, []);
 
-  if (dismissed || hasKey === null || hasParts === null || hasBuilds === null) return null;
+  if (dismissed || hasParts === null || hasBuilds === null) return null;
   const steps = [
-    { done: hasKey, to: "/settings", title: "Add a model key", line: "Paste an API key so the assistant can answer. Editing by hand works without one." },
     { done: hasParts, to: "/parts", title: "Add your parts", line: "Import a set number or a parts list so builds match what you own." },
-    { done: hasBuilds, to: "/new", title: "Start your first build", line: "Open the 3D editor and place a few bricks, or ask the assistant." },
+    { done: hasBuilds, to: "/new", title: "Start your first build", line: "Open the 3D editor and place a few bricks, describe a simple model, or connect your coding agent in Settings." },
   ];
   if (steps.every((s) => s.done)) return null;
   const dismiss = () => { setDismissed(true); try { localStorage.setItem(DISMISS_KEY, "1"); } catch { /* storage unavailable */ } };

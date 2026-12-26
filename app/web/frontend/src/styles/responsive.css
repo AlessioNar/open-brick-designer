@@ -7,13 +7,39 @@
   .appbar-nav a { padding: 11px 12px; border-bottom: 0; border-left: 2px solid transparent; }
   .appbar-nav a.active { border-left-color: var(--accent); }
   .page { padding: 20px 16px 32px; }
-  .chat-head { padding: 12px 16px; }
-  .messages { padding: 16px; }
-  .composer-wrap { padding: 8px 12px 12px; }
-  .composer-hint { display: none; }
-  .composer .model-picker-trigger { max-width: 185px; }
   .row { flex-direction: column; }
-  .llm-row { flex-direction: column; }
   .modal-backdrop { padding: 0; }
   .modal { border-radius: 0; height: 100%; }
+}
+
+/* any width */
+.table-scroll { overflow-x: auto; }
+.reserved-list { grid-template-columns: minmax(0, 1fr); }
+.parts-dialog-body > * { flex: none; }
+.parts-filters input[type="checkbox"] { flex: none; min-width: 0; }
+.import-target .check > span { flex: 1 1 0; min-width: 0; }
+
+@media (max-width: 820px) {
+  .add-menu { position: static; }
+  .head-actions { position: relative; }
+  .add-menu-list { left: 0; right: auto; max-width: calc(100vw - 32px); }
+}
+@media (max-width: 560px) {
+  .editor-table thead { display: none; }
+  .editor-table tr { display: flex; flex-wrap: wrap; align-items: center; border-bottom: 1px solid var(--border); }
+  .editor-table td { border: 0; }
+  .editor-table input[type="number"] { width: 72px; }
+}
+/* a small phone on its side: the tools sit beside the canvas */
+@media (max-width: 759px) and (max-height: 500px) {
+  .ws { grid-template: "top top" 46px "stage rail" minmax(0, 1fr) / minmax(0, 1fr) 64px; }
+  .ws-rail, .ws-modes { flex-direction: column; }
+  .ws-bottom { display: none; }
+}
+/* fingers: 16px text stops iOS zooming into a field */
+@media (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea { font-size: 16px !important; min-height: 40px; }
+  button:not(.link-button, .ws-sw, .ws-handle, .ws-split-btn), .button, summary.ws-icon-btn { min-height: 40px; }
+  .icon-button { min-width: 40px; justify-content: center; }
+  .ws-sw { width: 36px; height: 36px; }
 }

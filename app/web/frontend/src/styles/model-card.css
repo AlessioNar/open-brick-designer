@@ -27,8 +27,6 @@
 .model-meta { padding: 10px 12px 12px; display: flex; flex: 1; flex-direction: column; gap: 3px; min-width: 0; }
 .version-badge { flex-shrink: 0; margin-right: 8px; padding: 0 7px; border: 1px solid var(--accent); border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: 11px; font-weight: 600; line-height: 18px; white-space: nowrap; background: var(--accent-soft); color: var(--accent); }
 .version-badge.edited { border-color: var(--info-border); background: var(--info-soft); color: var(--info); font-family: var(--font-text); font-weight: 500; }
-.model-changes { margin: 3px 0 2px; padding-left: 10px; border-left: 2px solid var(--accent); line-height: 1.4; color: var(--fg-2); overflow-wrap: anywhere; }
-.model-changes strong { color: var(--fg); }
 .model-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .model-title strong { font-size: 15px; letter-spacing: -0.01em; }
 .model-file { display: flex; align-items: baseline; min-width: 0; }
@@ -59,11 +57,6 @@
 .button-group > * + * { border-left: 0; }
 
 /* The newest model of a chat: a thin four-brick-colour top edge that draws itself once (Toy box). */
-.model-card.is-latest::before {
-  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px; z-index: 1;
-  background: linear-gradient(90deg, var(--brick-red) 0 25%, var(--brick-yellow) 25% 50%, var(--brick-blue) 50% 75%, var(--brick-green) 75% 100%);
-  transform-origin: left; animation: brick-edge 700ms var(--ease) both;
-}
 @keyframes brick-edge { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .build-card-link { color: var(--fg); }
 .build-card-link:hover { color: var(--accent); }

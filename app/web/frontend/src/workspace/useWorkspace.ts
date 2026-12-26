@@ -7,9 +7,10 @@ import { useMediaQuery } from "../hooks/useMediaQuery";
 import { wsApi } from "./wsApi";
 import type { CanvasCommand, CanvasEvent, CanvasMode, CanvasPiece, DescribeResult, DraftInfo, PartsCheckData, Proposal, Tool, WorkspaceData, WsVersion } from "./types";
 
-export type Tab = "chat" | "parts" | "piece" | "settings" | "template";
+export type Tab = "requests" | "parts" | "piece" | "settings" | "template";
 export type Viewing = { kind: "version"; version: number } | { kind: "proposal"; id: string } | null;
 export type VersionRow = WsVersion & { detail?: BuildVersion };
+export type RequestEntry = { id: number; text: string; result?: DescribeResult; error?: string };
 export type Toast = { text: string; error?: boolean; action?: { label: string; run: () => void } };
 export type Confirm = { title: string; body: string; confirmLabel: string; danger?: boolean; onConfirm: () => void };
 
@@ -23,7 +24,7 @@ export function useWorkspace(id: string) {
   const [ws, setWs] = useState<WorkspaceData | null>(null);
   const [draft, setDraftState] = useState<DraftInfo | null>(null);
   const [check, setCheck] = useState<PartsCheckData | null>(null);
-  const [tab, setTabState] = useState<Tab>("chat");
+  const [tab, setTabState] = useState<Tab>("requests");
   const [tool, setToolState] = useState<Tool>("select");
   const [mode, setModeState] = useState<CanvasMode>("edit");
   const [colour, setColour] = useState(4);                       // colour for new bricks and the paint tool
@@ -37,10 +38,13 @@ export function useWorkspace(id: string) {
   const [canvasReady, setCanvasReady] = useState(false);
   const [steps, setSteps] = useState<{ total: number; current: number } | null>(null);
 
-  const keepTab = useRef(false);        // the next canvas selection is the chat's own ("Show them"): do not leave the chat for the Piece tab
+  const [requests, setRequests] = useState<RequestEntry[]>([]);      // this visit's quick changes and their answers
+  const [asking, setAsking] = useState(false);
+
+  const keepTab = useRef(false);        // the next canvas selection is the panel's own ("Show them"): do not leave it for the Piece tab
   const sendRef = useRef<(c: CanvasCommand) => void>(() => {});
-  const tabRef = useRef<Tab>("chat");
-  const prevTab = useRef<Tab>("chat");
+  const tabRef = useRef<Tab>("requests");
+  const prevTab = useRef<Tab>("requests");
   const draftTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const saveRef = useRef<() => unknown>(() => {});
   const checkTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -80,8 +84,8 @@ export function useWorkspace(id: string) {
 
   useEffect(() => {
     setDetail(null); setNotFound(false); setWs(null); setDraftState(null); setCheck(null); setViewing(null); setSelection([]);
-    setToast(null); setConfirm(null); setCanvasReady(false); setSteps(null);
-    setToolState("select"); tabRef.current = "chat"; setTabState("chat");
+    setToast(null); setConfirm(null); setCanvasReady(false); setSteps(null); setRequests([]);
+    setToolState("select"); tabRef.current = "requests"; setTabState("requests");
     let live = true;
     (async () => {
       try {
@@ -133,7 +137,7 @@ export function useWorkspace(id: string) {
       checkTimer.current = setTimeout(refreshCheck, 800);
     } else if (e.type === "obd:selection") {
       setSelection(e.pieces);
-      if (e.pieces.length && keepTab.current) keepTab.current = false;                // "Show them": stay in the chat
+      if (e.pieces.length && keepTab.current) keepTab.current = false;                // "Show them": stay on Requests
       else if (e.pieces.length) { if (tabRef.current !== "piece") prevTab.current = tabRef.current; tabRef.current = "piece"; setTabState("piece"); }
       else if (tabRef.current === "piece") { tabRef.current = prevTab.current; setTabState(prevTab.current); }
     }
@@ -232,14 +236,22 @@ export function useWorkspace(id: string) {
     });
   };
 
-  /** One chat message through the free fast path. The server saves the turn in the build's chat; the chat shows the result. */
-  const describe = async (text: string, previous?: string, quick?: boolean): Promise<DescribeResult> => {
-    const r = await wsApi.describe(id, text, previous, quick, selection.map((p) => (p.section ? `${p.section}:${p.id}` : p.id)));   // "paint this red" names the canvas selection
-    if (r.route === "generator" || r.route === "edit") {
-      if (r.draft) setServerDraft(r.draft);
-      setViewing(null); await afterBackendChange();
-    }
-    return r;
+  /** One quick change in plain words, answered by the rules or one small model call and applied to the draft. */
+  const ask = async (text: string) => {
+    const id_ = Date.now();
+    const settle = (done: Partial<RequestEntry>) => setRequests((all) => all.map((q) => (q.id === id_ ? { ...q, ...done } : q)));
+    const previous = requests.at(-1)?.text;
+    setRequests((all) => [...all, { id: id_, text }]); setAsking(true);
+    try {
+      if (viewing) backToDraft();
+      const r = await wsApi.describe(id, text, previous, selection.map((p) => (p.section ? `${p.section}:${p.id}` : p.id)));   // "paint this red" names the canvas selection
+      if (r.route === "generator" || r.route === "edit") {
+        if (r.draft) setServerDraft(r.draft);
+        setViewing(null); await afterBackendChange();
+      }
+      settle({ result: r });
+    } catch (e) { settle({ error: (e as Error).message }); }
+    finally { setAsking(false); }
   };
 
   const regenerate = (generator: string, params: Record<string, unknown>) => act("regenerate", async () => {
@@ -270,11 +282,12 @@ export function useWorkspace(id: string) {
     autoPreviewed.current = id;
     previewProposal(proposals[proposals.length - 1]);
   });
-  // A coding agent can propose while this page is open: look again when the person comes back to it.
+  // A coding agent can propose while this page is open: look when the person comes back to it, and now and then meanwhile.
   useEffect(() => {
-    const look = () => { wsApi.workspace(id).then(setWs).catch(() => {}); };
+    const look = () => { if (!document.hidden) wsApi.workspace(id).then(setWs).catch(() => {}); };
     window.addEventListener("focus", look);
-    return () => window.removeEventListener("focus", look);
+    const t = setInterval(look, 20000);
+    return () => { window.removeEventListener("focus", look); clearInterval(t); };
   }, [id]);
 
   // Ctrl+S: Save as vN (the canvas owns every other shortcut)
@@ -291,7 +304,7 @@ export function useWorkspace(id: string) {
     id, phone, detail, notFound, ws, draft, check, tab, tool, mode, colour, selection, viewing, editTick, busy, toast, confirm, sheetOpen, canvasReady, steps,
     versions, changes, latest, nextVersion, empty, baseVersion, readOnly, proposals,
     setTab, setSheetOpen, setConfirm, setToast, setColour: pickColour, recolourSelection, setTool, setMode, addPart, send, registerCanvas, onCanvasEvent,
-    undo, redo, showParts, hideParts, backToDraft, viewVersion, save, discard, branch, describe, regenerate, keepProposal, dropProposal, previewProposal, say,
+    requests, asking, ask, undo, redo, showParts, hideParts, backToDraft, viewVersion, save, discard, branch, regenerate, keepProposal, dropProposal, previewProposal, say,
     rename: async (title: string) => { const d = await act("rename", () => buildsApi.rename(id, title)); if (d) { setDetail(d); refreshBuilds(); } },
     reloadAll, refreshCheck,
   };

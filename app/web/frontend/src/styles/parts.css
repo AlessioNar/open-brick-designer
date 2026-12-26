@@ -56,12 +56,6 @@
 .link-button:hover { background: none; text-decoration: underline; }
 
 /* composer control */
-.composer { position: relative; }
-.parts-control { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.parts-control p { margin: 0; }
-.parts-control .segmented { width: 100%; }
-.parts-control .segmented button { flex: 1; justify-content: center; min-height: 32px; }
-.parts-empty { color: var(--accent); font-size: 13px; }
 .parts-lists { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; min-width: 0; }
 .parts-lists legend { padding: 0 0 2px; }
 .parts-lists .check span:first-of-type { flex: 1; }
@@ -114,3 +108,5 @@
 .set-card-link h2 { font-size: 16px; margin: 8px 0 2px; }
 .set-card-image { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: var(--surface-2); border-radius: var(--radius); }
 .set-badges { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.parts-lists .check button.small { font-size: var(--fs-xs); padding: 1px 8px; }
+.picker-label { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); font-weight: 650; padding: 10px 8px 4px; }

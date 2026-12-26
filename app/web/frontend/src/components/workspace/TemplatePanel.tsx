@@ -124,7 +124,7 @@ export default function TemplatePanel({ ws }: { ws: Workspace }) {
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   const toggle = (param: string) => setOff((s) => { const n = new Set(s); if (n.has(param)) n.delete(param); else n.add(param); return n; });
-  const done = () => ws.setTab("chat");
+  const done = () => ws.setTab("requests");
 
   const result = row?.result;
   return (
@@ -231,7 +231,7 @@ export default function TemplatePanel({ ws }: { ws: Workspace }) {
       {stage === "saved" && saved && (
         <>
           <p><strong>{saved.title}</strong> is saved. It is now offered next to the generators{saved.kinds.length ? ` and answers to “${saved.kinds.join("”, “")}”` : ""}.</p>
-          <p className="muted small">Try “another {saved.kinds[0] ?? "one"}, but longer and in green” in the chat of a new build.</p>
+          <p className="muted small">Try “another {saved.kinds[0] ?? "one"}, but longer and in green” as a request in a new build.</p>
           <div className="gen-actions"><button className="primary" onClick={done}>Done</button></div>
         </>
       )}

@@ -1,13 +1,13 @@
 import { useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, buildsApi, ORIGIN_LABEL, timeAgo } from "../api";
+import { buildsApi, ORIGIN_LABEL, timeAgo } from "../api";
 import { confirmDeleteBuild } from "../buildActions";
 import { useApp } from "../context";
 import ModelFiles from "./Models";
 
-/** My Builds: every build as a big card, newest first; chats without a build and the raw model files tuck away below. */
+/** My Builds: every build as a big card, newest first; the raw model files tuck away below. */
 export default function Builds() {
-  const { builds, olderChats, buildsLoaded, refreshBuilds, refreshChats } = useApp();
+  const { builds, buildsLoaded, refreshBuilds } = useApp();
   const [query, setQuery] = useState("");
   const [filesOpen, setFilesOpen] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -33,13 +33,6 @@ export default function Builds() {
       setError((e as Error).message);
       refreshBuilds();
     } finally { setImporting(false); }
-  }
-
-  async function removeChat(chat: { id: string; title: string }) {
-    if (!confirm(`Delete "${chat.title}"?\n\nThis removes data/chats/${chat.id}/ and the agent's work folder data/output/${chat.id}/. Its models stay in data/generated.`)) return;
-    await api.deleteChat(chat.id);
-    refreshChats();
-    refreshBuilds();
   }
 
   return (
@@ -90,24 +83,6 @@ export default function Builds() {
           </div>
         )}
       {buildsLoaded && q && shown.length === 0 && <p className="muted">No builds match your search.</p>}
-
-      {olderChats.length > 0 && (
-        <details className="shelf older-chats">
-          <summary><span className="label">Older chats ({olderChats.length})</span><span className="muted small"> chats that belong to no build</span></summary>
-          <ul className="older-list">
-            {olderChats.map((chat) => (
-              <li key={chat.id}>
-                <Link to={`/chat/${chat.id}`} title={chat.title}>
-                  {chat.running && <span className="live-dot" title="Working…" />}
-                  <span className="ellipsis">{chat.title}</span>
-                  <span className="muted small mono">{timeAgo(chat.updated_at)}</span>
-                </Link>
-                <button className="icon-button" title="Delete chat" aria-label={`Delete ${chat.title}`} onClick={() => removeChat(chat)}>✕</button>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
 
       <details className="shelf" onToggle={(e) => setFilesOpen((e.currentTarget as HTMLDetailsElement).open)}>
         <summary><span className="label">All model files</span><span className="muted small"> downloads and per-file delete</span></summary>

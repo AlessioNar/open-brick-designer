@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { api, reservationsApi, type ModelFile, type Reservation } from "../api";
 import ModelCard from "../components/ModelCard";
 import BuiltButton from "../components/parts/BuiltButton";
@@ -16,7 +15,6 @@ export default function ModelFiles() {
   const [query, setQuery] = useState("");
   const [reserved, setReserved] = useState<Record<string, Reservation>>({});
   const deleted = useRef(new Set<string>());
-  const navigate = useNavigate();
 
   useEffect(() => {
     let alive = true;
@@ -49,8 +47,7 @@ export default function ModelFiles() {
       !q ||
       m.file.toLowerCase().includes(q) ||
       (m.info_heading ?? "").toLowerCase().includes(q) ||
-      m.description.toLowerCase().includes(q) ||
-      (m.chats ?? []).some((c) => c.title.toLowerCase().includes(q)),
+      m.description.toLowerCase().includes(q),
   );
 
   return (
@@ -70,7 +67,7 @@ export default function ModelFiles() {
           </p>
         </div>
         <div className="head-actions">
-          <input type="search" aria-label="Filter models" placeholder="Filter by name, description or chat" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input type="search" aria-label="Filter models" placeholder="Filter by name or description" value={query} onChange={(e) => setQuery(e.target.value)} />
           {models && models.length > 0 && (
             <a className="button" href="/api/models/zip">
               Download all (.zip)
@@ -81,16 +78,13 @@ export default function ModelFiles() {
       {error && <div className="banner error">{error}</div>}
       {models === null && !error && <p className="muted">Loading models…</p>}
       {models?.length === 0 && (
-        <p className="muted">No models yet. Ask for one in a chat, or drop .mpd/.ldr/.dat files into data/generated.</p>
+        <p className="muted">No models yet. Save a build, or drop .mpd/.ldr/.dat files into data/generated.</p>
       )}
       {models && models.length > 0 && shown.length === 0 && <p className="muted">No models match your search.</p>}
       <div className="card-grid">
         {shown.map((m) => (
-          <ModelCard key={m.file} model={m} showChats buildId={m.build}
-            extraActions={<BuiltButton file={m.file} title={m.description || m.file} reservation={reserved[m.file]} onChanged={() => void loadReserved()} />} onEdit={async () => {
-            const opened = await api.editModel(m.file);
-            navigate(`/build/${encodeURIComponent(opened.build)}/edit`);
-          }} onDelete={async () => {
+          <ModelCard key={m.file} model={m} buildId={m.build}
+            extraActions={<BuiltButton file={m.file} title={m.description || m.file} reservation={reserved[m.file]} onChanged={() => void loadReserved()} />} onDelete={async () => {
             await api.deleteModel(m.file);
             deleted.current.add(m.file);
             void loadReserved();

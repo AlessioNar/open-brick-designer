@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { buildsApi, viewerUrl, type GeneratorEntry, type GeneratorList, type ParamSpec } from "../api";
+import { useEffect, useMemo, useState } from "react";
+import { type GeneratorEntry, type GeneratorList, type ParamSpec } from "../api";
 import { colourHex } from "../ldrawColours";
 
-const PREVIEW_DELAY_MS = 600;
 export type Params = Record<string, unknown>;
 
 export const humanise = (name: string) => name.replace(/[_:-]/g, " ").replace(/^./, (c) => c.toUpperCase());
@@ -67,49 +66,13 @@ export function Control({ name, spec, value, colours, onChange }: {
   return <input id={id} value={String(value ?? "")} onChange={(e) => onChange(e.target.value)} />;
 }
 
-/** The generator picker: one tile per generator in the registry. */
-export function GeneratorPicker({ list, value, onPick }: { list: GeneratorEntry[]; value: string; onPick: (id: string) => void }) {
-  return (
-    <div className="gen-picker" role="radiogroup" aria-label="Type of model">
-      {list.map((g) => (
-        <button key={g.id} type="button" role="radio" aria-checked={g.id === value} className={`gen-tile${g.id === value ? " selected" : ""}`}
-          onClick={() => onPick(g.id)} title={g.description}>
-          <strong>{g.title}</strong>
-          <span className="muted small">{g.families[0] ?? ""}</span>
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/**
- * The settings form of one generator. Every change asks the build worker for a quick preview (debounced), shown
- * in an iframe beside the form (`inline`) or handed to the caller to show on its own stage (`onPreview`).
- */
-export default function GeneratorForm({ generator, colours, initial, submitLabel, busy, error, onSubmit, onPreview, onCancel }: {
+/** The settings form of one generator. */
+export default function GeneratorForm({ generator, colours, initial, submitLabel, busy, error, onSubmit }: {
   generator: GeneratorEntry; colours: GeneratorList["colours"]; initial?: Params; submitLabel: string; busy?: boolean; error?: string | null;
-  onSubmit: (params: Params) => void; onPreview?: (url: string | null) => void; onCancel?: () => void;
+  onSubmit: (params: Params) => void;
 }) {
   const [params, setParams] = useState<Params>({ ...generator.defaults, ...initial });
-  const [preview, setPreview] = useState<{ url: string | null; status: "idle" | "working" | "error"; message?: string }>({ url: null, status: "idle" });
-  const seq = useRef(0);
   useEffect(() => setParams({ ...generator.defaults, ...initial }), [generator, initial]);
-
-  useEffect(() => {
-    const mine = ++seq.current;
-    setPreview((p) => ({ ...p, status: "working" }));
-    const timer = setTimeout(() => {
-      buildsApi.preview(generator.id, params)
-        .then((r) => {
-          if (mine !== seq.current) return;
-          setPreview({ url: r.model_url, status: "idle" });
-          onPreview?.(r.model_url);
-        })
-        .catch((e: Error) => { if (mine === seq.current) setPreview((p) => ({ ...p, status: "error", message: e.message })); });
-    }, PREVIEW_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [generator.id, params, onPreview]);
-  useEffect(() => () => onPreview?.(null), [onPreview]);
 
   const entries = useMemo(() => Object.entries(generator.params.properties), [generator]);
   const plain = entries.filter(([, s]) => !isColour(s));
@@ -126,7 +89,7 @@ export default function GeneratorForm({ generator, colours, initial, submitLabel
   );
 
   return (
-    <div className={`gen-form${onPreview ? " no-preview" : ""}`}>
+    <div className={"gen-form no-preview"}>
       <form onSubmit={(e) => { e.preventDefault(); onSubmit(params); }}>
         <p className="muted small gen-about">{generator.description}</p>
         <div className="gen-fields">{plain.map(field)}</div>
@@ -148,21 +111,9 @@ export default function GeneratorForm({ generator, colours, initial, submitLabel
         {error && <div className="banner error">{error}</div>}
         <div className="gen-actions">
           <button type="button" onClick={() => setParams({ ...generator.defaults })} title="Back to the generator's defaults">Reset</button>
-          {onCancel && <button type="button" onClick={onCancel}>Cancel</button>}
           <button type="submit" className="primary" disabled={busy}>{busy && <span className="spinner" aria-hidden />} {submitLabel}</button>
         </div>
       </form>
-      {!onPreview && (
-        <div className="gen-preview" aria-live="polite">
-          {preview.url
-            ? <iframe key={preview.url} title="Live preview" src={viewerUrl(preview.url)} />
-            : <div className="stage-empty"><div className="brick-row" aria-hidden="true"><i /><i /><i /><i /></div><p className="muted">Preview loads in a moment.</p></div>}
-          <span className="gen-preview-status small">
-            {preview.status === "working" && <><span className="spinner" aria-hidden /> Updating the preview…</>}
-            {preview.status === "error" && <span className="warn-text">{preview.message}</span>}
-          </span>
-        </div>
-      )}
     </div>
   );
 }

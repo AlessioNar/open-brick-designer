@@ -288,6 +288,14 @@ def test_understanding_model_role_persists_and_is_listed(client):
     assert client.get("/api/llm-models").json()["understanding_id"] is None
 
 
+def test_a_model_without_its_key_means_rules_only(client, monkeypatch):
+    monkeypatch.delenv("MISTRAL_API_KEY", raising=False)
+    entry = llm_config.create({"model_name": "keyless", "litellm_params": {"model": "mistral/mistral-small-latest", "api_key": "os.environ/MISTRAL_API_KEY"},
+                               "capabilities": {"tools": True, "vision": False}})
+    assert asyncio.run(understand.model_params(entry["id"])) is None
+    llm_config.delete(entry["id"])
+
+
 def test_understanding_model_resolution_order(client, monkeypatch):
     import inference
     seen = []

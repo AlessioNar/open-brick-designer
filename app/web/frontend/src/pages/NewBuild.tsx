@@ -4,7 +4,7 @@ import { buildsApi } from "../api";
 import { useApp } from "../context";
 
 /** /new has no screen of its own: it creates an empty build and opens it in the workspace. A prompt passed in
- *  ("Design something like this" on What can I build?) goes along and lands in the workspace chat's composer. */
+ *  ("Design something like this" on What can I build?) goes along and is offered in the workspace as a prompt for the coding agent. */
 export default function NewBuild() {
   const { refreshBuilds } = useApp();
   const navigate = useNavigate();

@@ -6,7 +6,8 @@ export const PANEL = { def: 344, min: 280, maxShare: 0.6, step: 16 };
 export const STRIP = { min: 56, max: 260, step: 16 };
 
 type Saved = { panelW: number; panelCollapsed: boolean; stripH: number | null; stripThin: boolean };
-const DEFAULTS: Saved = { panelW: PANEL.def, panelCollapsed: false, stripH: null, stripThin: false };
+const short = matchMedia("(max-height: 500px)").matches;      // a phone on its side: the canvas gets the room
+const DEFAULTS: Saved = { panelW: PANEL.def, panelCollapsed: short, stripH: null, stripThin: short };
 
 function read(): Saved {
   try {

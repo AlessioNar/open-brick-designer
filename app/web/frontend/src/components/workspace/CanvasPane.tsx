@@ -66,7 +66,7 @@ export default function CanvasPane({ ws }: { ws: Workspace }) {
         <div className="ws-ro" role="status">
           {viewing.kind === "version" ? (
             <span>Viewing <strong>v{viewing.version}</strong> (read-only){viewedRow && <span className="muted"> · {viewedRow.parts.toLocaleString()} parts</span>}</span>
-          ) : <span>Previewing the AI proposal <span className="muted">· read-only, not in your draft yet</span></span>}
+          ) : <span>Previewing a proposal <span className="muted">· read-only, not in your draft yet</span></span>}
           <span className="ws-spacer" />
           {viewing.kind === "version" && <button className="primary" disabled={ws.busy === "branch"} onClick={() => ws.branch(viewing.version)}>Branch from here</button>}
           {viewing.kind === "proposal" && (() => {
@@ -91,7 +91,7 @@ export default function CanvasPane({ ws }: { ws: Workspace }) {
         </>
       ) : null}
 
-      {lead && !viewing && (
+      {lead && !viewing && ws.mode !== "player" && (
         <div className="ws-selchip" role="status">
           {ws.selection.length > 1
             ? <strong>{ws.selection.length} pieces selected</strong>
@@ -103,10 +103,10 @@ export default function CanvasPane({ ws }: { ws: Workspace }) {
           <div className="ws-empty-card">
             <div className="brick-row" aria-hidden="true">{[4, 14, 1, 2].map((c) => <i key={c} style={{ background: colourHex(c) }} />)}</div>
             <p><strong>Nothing here yet.</strong></p>
-            <p className="muted">Describe what you want in the chat, or pick a part and click to place it.</p>
+            <p className="muted">Describe a simple model, pick a part and click to place it, or let your coding agent design one.</p>
             <div className="ws-empty-actions">
-              <button className="primary" onClick={() => { ws.setTab("chat"); setTimeout(() => document.querySelector<HTMLTextAreaElement>(".ws-composer textarea")?.focus(), 60); }}>Describe it</button>
-              <button onClick={() => ws.setTab("parts")}>Pick a part</button>
+              <button className="primary" onClick={() => { ws.setTab("requests"); setTimeout(() => document.querySelector<HTMLTextAreaElement>(".ws-composer textarea")?.focus(), 60); }}>Describe it</button>
+              {!ws.phone && <button onClick={() => ws.setTab("parts")}>Pick a part</button>}
             </div>
           </div>
         </div>

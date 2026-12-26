@@ -4,8 +4,6 @@ import type { Workspace } from "../../workspace/useWorkspace";
 import GeneratorForm from "../GeneratorForm";
 import BuildingEditor from "./BuildingEditor";
 
-const noPreview = () => {};   // regenerating is free and undoable, so the form's live preview stays off the canvas
-
 /** Generator builds: the generator's form (the building grammar gets its component tree); Regenerate writes a new generated base into the draft (one undoable step). */
 export default function SettingsPanel({ ws }: { ws: Workspace }) {
   const [list, setList] = useState<GeneratorList | null>(null);
@@ -26,7 +24,7 @@ export default function SettingsPanel({ ws }: { ws: Workspace }) {
             busy={ws.busy === "regenerate"} onSubmit={(params) => ws.regenerate(entry.id, params)} />
         : entry && list
         ? <GeneratorForm key={ws.draft?.base_version} generator={entry} colours={list.colours} initial={source.params} submitLabel="Regenerate"
-            busy={ws.busy === "regenerate"} onPreview={noPreview} onSubmit={(params) => ws.regenerate(entry.id, params)} />
+            busy={ws.busy === "regenerate"} onSubmit={(params) => ws.regenerate(entry.id, params)} />
         : !error && <p className="muted">Loading the form…</p>}
     </section>
   );

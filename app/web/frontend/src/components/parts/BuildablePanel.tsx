@@ -3,7 +3,6 @@ import { useNavigate } from "react-router-dom";
 import { inventoryApi, referenceModelUrl, type BuildableModel, type BuildableReport, type BuildableStatus, type Inventory } from "../../api";
 import { useApp } from "../../context";
 import { colourHex } from "../../ldrawColours";
-import { saveSteering } from "./PartsControl";
 
 const POLL_MS = 1500;
 const SHARES = [["", "Any amount"], ["0.05", "5% or less"], ["0.1", "10% or less"], ["0.25", "25% or less"], ["0.5", "50% or less"]] as const;
@@ -37,7 +36,7 @@ function Card({ model, substitute, onOpen, onDesign }: { model: BuildableModel; 
     </ul>}
     <div className="card-actions">
       <button type="button" onClick={onOpen}>Open model</button>
-      <button type="button" onClick={onDesign} title="Start a chat that takes this model as the idea and prefers your parts">Design something like this</button>
+      <button type="button" onClick={onDesign} title="Start a new build with this model as the idea, for your coding agent">Design something like this</button>
     </div>
   </article>;
 }
@@ -95,13 +94,12 @@ export default function BuildablePanel({ inventories }: { inventories: Inventory
   const retry = useCallback(() => { setPhase({ kind: "loading" }); inventoryApi.buildableWarm().then(() => setAttempt(a => a + 1), e => setPhase({ kind: "error", message: (e as Error).message })); }, []);
   const toggle = (id: string) => setPicked(ids.includes(id) ? ids.filter(i => i !== id) : [...ids, id]);
   const design = (m: BuildableModel) => {
-    saveSteering({ mode: "prefer", ids });
-    navigate("/new", { state: { prompt: `Design something like this: ${m.description || m.id}` } });
+    navigate("/new", { state: { prompt: `Design something like this, from my free parts: ${m.description || m.id}` } });
   };
 
   const report = phase.kind === "ready" ? phase.report : null;
   return <section className="buildable" aria-label="What can I build?">
-    <p className="muted">Bundled LDraw set models ranked by how many of their pieces your lists cover, matching part and colour. Open a close one for ideas, or ask the agent for something similar.</p>
+    <p className="muted">Bundled LDraw set models ranked by how many of their pieces your lists cover, matching part and colour. Open a close one for ideas, or ask your coding agent for something similar.</p>
     <div className="build-filters">
       <fieldset className="parts-lists"><legend className="picker-label">Parts lists</legend>
         {inventories.map(inv => <label className="check" key={inv.id}>

@@ -648,4 +648,7 @@ async def model_params(llm_id: Optional[str] = None) -> Optional[dict]:
                  or next((e for e in usable if e["id"] == main_id), None))
     if entry is None or llm_config.unsupported(entry):
         return None
-    return await inference.params_for(entry, {})
+    try:
+        return await inference.params_for(entry, {})
+    except ValueError:      # its key is not set: the rules answer alone
+        return None

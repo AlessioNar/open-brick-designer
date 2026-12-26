@@ -27,7 +27,7 @@ export default function Home() {
     { to: "/builds", title: "My Builds", line: buildsLine, icon: "▣" },
     { to: "/parts", title: "My Parts", line: partsLine, icon: "▤" },
     { to: "/sets", title: "My Sets", line: setsLine, icon: "▦" },
-    { to: "/settings", title: "Settings", line: "Models, keys and budget", icon: "⚙" },
+    { to: "/settings", title: "Settings", line: "Coding agent and keys", icon: "⚙" },
   ];
 
   return (

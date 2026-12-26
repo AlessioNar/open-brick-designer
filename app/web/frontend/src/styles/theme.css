@@ -100,14 +100,6 @@ h3 { font-size: 15px; margin: 0 0 12px; }
 .label { font-size: var(--fs-label); font-weight: 600; letter-spacing: var(--track-label); text-transform: uppercase; color: var(--muted); }
 
 /* the faint measurement grid: minor every 24px, major every 120px */
-.grid-bg {
-  background-color: var(--bg);
-  background-image:
-    linear-gradient(var(--grid-major-c) 1px, transparent 1px), linear-gradient(90deg, var(--grid-major-c) 1px, transparent 1px),
-    linear-gradient(var(--grid-minor-c) 1px, transparent 1px), linear-gradient(90deg, var(--grid-minor-c) 1px, transparent 1px);
-  background-size: var(--grid-major) var(--grid-major), var(--grid-major) var(--grid-major), var(--grid-minor) var(--grid-minor), var(--grid-minor) var(--grid-minor);
-  background-position: -1px -1px;
-}
 
 button, .button, input, select, textarea { font: inherit; color: inherit; }
 button, .button {
@@ -141,7 +133,6 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px soli
 
 .muted { color: var(--muted); }
 .small { font-size: var(--fs-sm); }
-.pad { padding: 0 12px; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .ok-text { color: var(--ok); }
 .warn-text { color: var(--warn); }

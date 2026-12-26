@@ -57,11 +57,11 @@
 .ws-loading { position: absolute; inset: 0; display: grid; place-items: center; background: var(--canvas); }
 .ws-overlay { position: absolute; display: flex; gap: 8px; align-items: center; z-index: 3; }
 .ws-tl { left: 12px; top: 12px; } .ws-tr { right: 12px; top: 12px; }
-.ws-tl.lower, .ws-tr.lower { top: 66px; }
+.ws-tl.lower, .ws-tr.lower { top: auto; bottom: 88px; }
 .ws-overlay .ws-chip { background: var(--surface); border-color: var(--border-strong); color: var(--fg); }
 .ws-selchip { position: absolute; z-index: 3; left: 12px; bottom: 48px; background: var(--surface); color: var(--fg); border: 1px solid var(--accent); border-radius: var(--radius); padding: 5px 11px; font-size: var(--fs-xs); box-shadow: var(--shadow); max-width: calc(100% - 24px); }
 .ws-selchip .mono { color: var(--muted); }
-.ws-ro { position: absolute; z-index: 5; left: 12px; right: 12px; top: 12px; display: flex; align-items: center; gap: 10px; background: var(--info-soft); color: var(--fg); border: 1px solid var(--info-border); border-radius: var(--radius); padding: 7px 8px 7px 14px; box-shadow: var(--shadow); font-size: var(--fs-sm); }
+.ws-ro { position: absolute; z-index: 5; left: 12px; right: 12px; top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; background: var(--info-soft); color: var(--fg); border: 1px solid var(--info-border); border-radius: var(--radius); padding: 7px 8px 7px 14px; box-shadow: var(--shadow); font-size: var(--fs-sm); }
 .ws-empty-canvas { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; pointer-events: none; padding: 16px; }
 .ws-empty-card { pointer-events: none; text-align: center; background: color-mix(in srgb, var(--surface) 92%, transparent); color: var(--fg); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); padding: 22px 26px; box-shadow: var(--shadow); max-width: 420px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .ws-empty-card p { margin: 0; }
@@ -70,14 +70,6 @@
 .ws .brick-row i { width: 22px; height: 12px; border-radius: 2px; box-shadow: inset 0 -3px 0 rgb(0 0 0 / .2); }
 
 /* the dev stand-in canvas */
-.ws-fake { position: absolute; inset: 0; z-index: 1; background: #f4f4f2; background-image: linear-gradient(rgb(40 80 150 / .06) 1px, transparent 1px), linear-gradient(90deg, rgb(40 80 150 / .06) 1px, transparent 1px); background-size: 24px 24px; display: grid; place-items: center; color: #15233b; }
-.ws-fake-note { position: absolute; left: 50%; transform: translateX(-50%); bottom: 12px; font-size: 11px; color: #5a6985; background: rgb(255 255 255 / .8); border: 1px dashed #7d889e; border-radius: 99px; padding: 1px 10px; white-space: nowrap; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; }
-.ws-fake-scene { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-end; justify-content: center; max-width: 80%; }
-.ws-fake-brick { height: 34px; padding: 0; justify-content: center; color: #fff; font: 600 10px var(--font-mono); text-shadow: 0 1px 1px rgb(0 0 0 / .5); border: 1px solid rgb(0 0 0 / .35); box-shadow: inset 0 -6px 0 rgb(0 0 0 / .2); border-radius: 3px; }
-.ws-fake-brick:hover { filter: brightness(1.08); }
-.ws-fake-brick.sel { outline: 3px dashed #d9382e; outline-offset: 2px; }
-.ws-fake-img { max-width: 92%; max-height: 92%; object-fit: contain; mix-blend-mode: multiply; }
-.ws[data-mode="view"] .ws-fake-brick, .ws[data-mode="player"] .ws-fake-brick, .ws.ro .ws-fake-brick { cursor: default; }
 
 /* ---------- right panels ---------- */
 .ws-panels { grid-area: panels; background: var(--surface); border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
@@ -127,12 +119,6 @@
 /* AI tab: proposals, the attached chat, its composer */
 .ws-ai { overflow: clip; gap: 8px; }
 .ws-chat-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.ws-chat { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-.ws-chat .messages { padding: 4px 2px 8px; gap: 10px; font-size: var(--fs-sm); }
-.ws-chat .messages > * { max-width: none; }
-.ws-chat .bubble { max-width: 92%; padding: 7px 11px; }
-.ws-chat-empty { padding: 8px 2px; overflow-y: auto; }
-.ws-chat-empty p { margin: 0 0 8px; }
 .ws-ai-card { background: var(--warn-soft); border: 1px solid var(--warn); border-radius: var(--radius); padding: 10px; display: flex; flex-direction: column; gap: 8px; color: var(--fg); }
 .ws-ai-card.active { box-shadow: 0 0 0 2px var(--info-border); }
 .ws-diffline { font-size: var(--fs-xs); }
@@ -140,12 +126,6 @@
 .ws-meta { font-size: 10.5px; color: var(--muted); }
 .ws-composer { flex: none; border-top: 1px solid var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
 .ws-composer p { margin: 0; }
-.ws-composer .composer { max-width: none; margin: 0; }
-.ws-composer .composer textarea { min-height: 52px; }
-.ws-composer .composer-toolbar { flex-wrap: wrap; }
-.ws-composer .composer-hint { display: block; font-size: var(--fs-xs); }
-.ws-hint-line b { color: var(--ok); font-weight: 600; } .ws-hint-line b.cost { color: var(--warn); }
-.ws-composer .panel.approval { margin: 0; }
 
 .ws-about { margin: 0; }
 .ws-warnbox { margin: 0; font-size: var(--fs-xs); background: var(--warn-soft); border-color: var(--warn); color: var(--fg); }
@@ -199,12 +179,13 @@
 
 /* ---------- narrow / phone: panels become a bottom sheet, the rail a bottom toolbar ---------- */
 @media (max-width: 759px) {
-  .ws { grid-template-columns: minmax(0, 1fr); grid-template-rows: 46px minmax(0, 1fr) auto auto; grid-template-areas: "top" "stage" "rail" "bottom"; padding-bottom: 46px; }
+  .ws { grid-template-columns: minmax(0, 1fr); grid-template-rows: 46px minmax(0, 1fr) auto auto; grid-template-areas: "top" "stage" "rail" "bottom"; padding-bottom: 54px; }
   .ws-split { display: none; }
-  .ws-top { gap: 7px; padding: 0 10px; overflow: hidden; }
-  .ws-chip.kind, .ws-discard, .ws-group, .ws-menu { display: none; }
-  .ws-name { font-size: var(--fs-md); }
-  .ws-status { font-size: 11px; padding: 2px 8px; }
+  .ws-top { gap: 7px; padding: 0 10px; }
+  .ws-save:disabled, .ws-top .ws-spacer { display: none; }
+  .ws-chip.kind, .ws-discard, .ws-group { display: none; }
+  .ws-name { font-size: var(--fs-md); flex: 1 1 0; }
+  .ws-status { font-size: 11px; padding: 2px 8px; min-width: 0; overflow: hidden; }
   .ws-status .ws-auto, .ws-status .ws-w { display: none; }
   .ws-save { padding: 5px 9px; }
   .ws-rail { flex-direction: row; border-right: 0; border-top: 1px solid var(--border); padding: 4px 8px; justify-content: center; overflow: visible; }
@@ -214,20 +195,18 @@
   .ws-pc-txt { display: none; }
   .ws-pcheck .mono { display: none; }
   .ws-pcheck::after { content: "Parts"; }
-  .ws-panels { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; border-left: 0; border-top: 1px solid var(--border-strong); border-radius: var(--radius-lg) var(--radius-lg) 0 0; box-shadow: 0 -8px 28px rgb(0 0 0 / .35); height: 46px; transition: height .22s var(--ease); overflow: clip; }
+  .ws-panels { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; border-left: 0; border-top: 1px solid var(--border-strong); border-radius: var(--radius-lg) var(--radius-lg) 0 0; box-shadow: 0 -8px 28px rgb(0 0 0 / .35); height: 54px; transition: height .22s var(--ease); overflow: clip; }
   .ws.sheet-open .ws-panels { height: min(58dvh, 520px); }
-  .ws-handle { display: flex; position: absolute; left: 0; right: 0; top: 0; height: 12px; border: 0; background: none; padding: 0; justify-content: center; align-items: center; z-index: 2; }
+  .ws-handle { display: flex; position: absolute; left: 0; right: 0; top: 0; height: 20px; border: 0; background: none; padding: 0; justify-content: center; align-items: center; z-index: 2; }
   .ws-handle span { width: 36px; height: 4px; border-radius: 3px; background: var(--border-strong); }
-  .ws-tabs { padding-top: 8px; } .ws-tabs button { padding: 8px 4px 7px; }
-  .ws-toast { bottom: 58px; }                                  /* above the closed sheet ... */
+  .ws-tabs { padding-top: 16px; } .ws-tabs button { padding: 8px 4px 7px; }
+  .ws-toast { bottom: 66px; }                                  /* above the closed sheet ... */
   .ws.sheet-open .ws-toast { bottom: calc(min(58dvh, 520px) + 10px); }   /* ... and above the open one, so it never covers the composer */
   .ws-ro { flex-wrap: wrap; gap: 6px; padding: 7px 8px 7px 10px; }
   .ws-ro .ws-spacer { display: none; }
-  .ws-tl.lower, .ws-tr.lower { top: 100px; }
   .ws-tr { display: none; }
   .ws-panel .gen-fields { grid-template-columns: 1fr; }
 }
-
 
 /* ---------- the chat: fast-path replies, quick replies ---------- */
 .ws-fp { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; font-size: var(--fs-sm); display: flex; flex-direction: column; gap: 4px; max-width: 100%; }
@@ -239,7 +218,6 @@
 .ws-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .ws-chip-btn { border-radius: 999px; padding: 3px 12px; font-size: var(--fs-xs); background: var(--surface); }
 .ws-chip-btn.pick { border-style: dashed; color: var(--muted); }
-.ws-fp-ai.past { background: var(--surface-2); border-color: var(--border); }
 
 /* ---------- resizable panels ---------- */
 .ws-split { position: relative; z-index: 6; touch-action: none; outline-offset: -2px; }
@@ -264,7 +242,6 @@
 .ws-versions.sized .ws-vstrip { flex-wrap: wrap; row-gap: 4px; }
 .ws-bottom.thin .ws-versions { padding-top: 3px; padding-bottom: 3px; min-height: 0; }
 .ws-vthin { padding: 1px 10px; font-size: var(--fs-xs); background: var(--surface-2); }
-.ws-fp-title { font-weight: 600; font-size: var(--fs-sm); }
 .ws-vcheck { margin-left: 6px; font-size: var(--fs-xs); color: var(--muted); }
 .ws-vcheck.ok { color: var(--ok, #2f7d4f); }
 .ws-vcheck.warnings, .ws-vcheck.failed { color: var(--warn, #b26a00); }
@@ -292,25 +269,12 @@
 .tpl-knobs input[type="checkbox"] { width: auto; flex: none; }
 
 /* Who answered: told apart at a glance in the workspace chat. */
-.ws-chat .msg-badge { display: inline-block; align-self: flex-start; font-size: var(--fs-xs); font-weight: 600; letter-spacing: .02em; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border); color: var(--muted); }
-.ws-chat .msg-badge[data-kind="free"] { color: var(--ok, #1b7f3b); border-color: currentColor; }
-.ws-chat .msg-badge[data-kind="ai"] { color: var(--accent, #6b46c1); border-color: currentColor; }
-.ws-chat .bubble .msg-badge { display: block; margin-bottom: 3px; }
 
 /* The one place for whatever waits on the person (clarify chips, "Ask the AI"). */
-.ws-tray { border: 1px solid var(--border-strong); background: var(--surface-2); border-radius: var(--radius); padding: 6px 10px 8px; display: flex; flex-direction: column; gap: 6px; }
-.ws-tray .label { font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 
 /* Quick / AI switch for the next message. */
-.ws-seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 999px; overflow: hidden; margin-right: 6px; vertical-align: middle; }
-.ws-seg button { border: 0; border-radius: 0; padding: 1px 10px; font-size: var(--fs-xs); background: none; color: var(--muted); }
-.ws-seg button[aria-pressed="true"] { background: var(--accent, #6b46c1); color: #fff; }
-.ws-fp-chosen b { color: var(--text, inherit); }
 
 /* Session changes: undo/redo and version jumps, folded away until wanted. */
-.ws-session { font-size: var(--fs-xs); }
-.ws-session summary { cursor: pointer; color: var(--muted); }
-.ws-session .ws-ai-actions, .ws-session .ws-session-versions { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }
 .ws-fp-changes { margin: 0; padding-left: 16px; font-size: var(--fs-xs); }
 
 /* What the canvas selection is, above the composer. */
@@ -318,7 +282,12 @@
 .ws-diff-parts { font-size: var(--fs-xs); } .ws-diff-parts ul { margin: 2px 0 0; padding-left: 16px; }
 
 /* The AI's answer names the files it read; a failed message is marked and its error says which message it was. */
-.ws-chat .msg-used { margin: 4px 0 0; }
-.ws-chat .msg.user[data-failed] .bubble { border-color: var(--danger); }
-.ws-chat .msg-failed { display: flex; flex-direction: column; gap: 2px; }
-.ws-chat .msg-failed-for { font-weight: 600; }
+
+/* Requests tab: waiting proposals, then this visit's quick changes */
+.ws-requests { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 4px 2px 8px; font-size: var(--fs-sm); }
+.ws-requests p { margin: 0 0 8px; }
+.ws-requests .ws-chips { margin: 0 0 12px; }
+.ws-request { display: flex; flex-direction: column; gap: 4px; }
+.ws-request .ws-request-text { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.ws-ask { display: flex; gap: 6px; align-items: flex-end; }
+.ws-ask textarea { flex: 1; min-width: 0; resize: none; }

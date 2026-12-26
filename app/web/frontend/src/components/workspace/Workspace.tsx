@@ -1,8 +1,8 @@
 import { useEffect, type CSSProperties } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { useLayout } from "../../workspace/useLayout";
 import { useWorkspace, type Tab } from "../../workspace/useWorkspace";
-import ChatPanel from "./ChatPanel";
+import RequestPanel from "./RequestPanel";
 import BottomBar from "./BottomBar";
 import CanvasPane from "./CanvasPane";
 import PartsPanel from "./PartsPanel";
@@ -18,12 +18,8 @@ export default function Workspace({ id }: { id: string }) {
   const ws = useWorkspace(id);
   const hasGenerator = !!ws.ws?.generator;
   const layout = useLayout();
-  const [params] = useSearchParams();
-  const wantChat = params.get("tab") === "chat";
-  const setTab = ws.setTab;
-  useEffect(() => { if (wantChat) setTab("chat"); }, [wantChat, setTab, id]);
   const tabs: { tab: Tab; label: string; dot?: boolean }[] = [
-    { tab: "chat", label: "Chat", dot: ws.proposals.length > 0 },
+    { tab: "requests", label: "Requests", dot: ws.proposals.length > 0 },
     ...(ws.phone ? [] : [{ tab: "parts" as Tab, label: "Parts" }, { tab: "piece" as Tab, label: "Piece", dot: ws.selection.length > 0 }]),
     ...(hasGenerator ? [{ tab: "settings" as Tab, label: "Settings" }] : []),
     ...(ws.tab === "template" ? [{ tab: "template" as Tab, label: "Template" }] : []),      // opened from the build menu, gone when left
@@ -51,7 +47,7 @@ export default function Workspace({ id }: { id: string }) {
         </div>
         {tab === "parts" && <PartsPanel ws={ws} />}
         {tab === "piece" && <PiecePanel ws={ws} />}
-        {tab === "chat" && <ChatPanel ws={ws} />}
+        {tab === "requests" && <RequestPanel ws={ws} />}
         {tab === "settings" && <SettingsPanel ws={ws} />}
         {tab === "template" && <TemplatePanel ws={ws} />}
       </aside>

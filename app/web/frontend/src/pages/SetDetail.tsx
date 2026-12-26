@@ -83,7 +83,7 @@ export default function SetDetail() {
     return [...by.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   }, [shown, group]);
 
-  if (!data) return <div className="set-detail">
+  if (!data) return <div className="page parts-page set-detail">
     <Link to="/sets" className="muted small">← My Sets</Link>
     {error ? <div className="banner error" role="alert">{error}</div> : <p className="muted"><span className="spinner" aria-hidden /> Loading…</p>}
   </div>;
@@ -91,7 +91,7 @@ export default function SetDetail() {
   const s = data.set;
   const built = s.state === "built";
   const missingLines = rows.filter(r => r.missing > 0).length;
-  return <div className="set-detail">
+  return <div className="page parts-page set-detail">
     <Link to="/sets" className="muted small">← My Sets</Link>
     {error && <div className="banner error" role="alert">{error}</div>}
     {notice && <div className="banner" role="status">{notice}</div>}
