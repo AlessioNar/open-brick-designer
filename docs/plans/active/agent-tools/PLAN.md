@@ -1,6 +1,6 @@
 # Tools for coding agents instead of an embedded agent
 
-Status: **Active**. Written 2026-12-26; decisions 1 to 3 made the same day, decision 4 open.
+Status: **Active**. Written 2026-12-26; the owner's decisions were made the same day.
 
 ## Goal
 
@@ -70,7 +70,7 @@ Reference search (`discover`) stays reachable from `run_script` at first. It get
 
 ### 3. Claude Code plugin
 
-A `plugin/` folder: the manifest, `.mcp.json` for `http://127.0.0.1:8765/mcp` with the token from plugin configuration, and skills made from `instructions.md` and `docs/agent/` (about 26,000 words together). One short skill to start, then one per subject (buildings, vehicles, spaceships, Technic, snapping, validation), loaded when needed. The guides need rewriting where they assume a shell in the repo.
+A `plugin/` folder: the manifest, `.mcp.json` for `http://127.0.0.1:8765/mcp` with the token from plugin configuration, and skills made from `instructions.md` and `docs/agent/` (about 26,000 words together), which move here as the only copy. One short skill to start, then one per subject (buildings, vehicles, spaceships, Technic, snapping, validation), loaded when needed. The guides need rewriting where they assume a shell in the repo.
 
 **Done when** a fresh machine needs only the app, the plugin and the token.
 
@@ -99,4 +99,4 @@ Only after the owner's word in phase 4. In order: hide the AI switch and replace
 1. **The app may require a coding agent for complex models:** yes.
 2. **Agents may edit the draft directly as well as propose:** yes, both. Each batch is one undo step.
 3. **Benchmark before removing the embedded agent:** no. The owner judges on real builds (phase 4).
-4. **Where the agent guides live:** open. Recommended: moved from `docs/agent/` into the plugin, one copy, with the embedded agent reading them there until phase 5.
+4. **Where the agent guides live:** in the plugin, as the only copy. `instructions.md` and `docs/agent/` move there in phase 3, and the embedded agent reads them there until phase 5.
