@@ -159,6 +159,9 @@ def test_my_parts(client, token, monkeypatch):
     monkeypatch.setenv("LDRAW_NOVA_MCP_TOKEN", TOKEN)
     made = client.post("/api/inventories", json={"name": "MCP parts", "csv": "Part,Color,Quantity\n3001,4,7\n"})
     assert made.status_code == 200, made.text
-    failed, owned = call(client, "my_parts", query="3001")
-    assert not failed and [(m["part"], m["colour"], m["qty"]) for m in owned["matches"]] == [("3001", 4, 7)]
-    assert not any("mcp" in b["id"] and "parts" in b["id"] for b in call(client, "list_builds")[1]["result"])
+    try:
+        failed, owned = call(client, "my_parts", query="3001")
+        assert not failed and [(m["part"], m["colour"], m["qty"]) for m in owned["matches"]] == [("3001", 4, 7)]
+        assert not any("mcp" in b["id"] and "parts" in b["id"] for b in call(client, "list_builds")[1]["result"])
+    finally:         # later tests count what is owned
+        assert client.delete(f"/api/inventories/{made.json()['inventory']['id']}").status_code == 200
