@@ -1,6 +1,6 @@
 # The database (PostgreSQL)
 
-The app has a PostgreSQL 18 database that runs in its own container next to the app. It holds the chats and their messages, the builds with their drafts and proposals, the parts collection, the request log and the cost history. Model files, editor state and the AI's work folders are not in it; those stay files (see [data-and-storage.md](data-and-storage.md)).
+The app has a PostgreSQL 18 database that runs in its own container next to the app. It holds the builds with their drafts and proposals, the history of quick changes, the parts collection, the request log and the cost history. Model files, editor state and work folders are not in it; those stay files (see [data-and-storage.md](data-and-storage.md)).
 
 Everything the database holds also has a JSON-file form, because the app started on files and moved over in phases. At start the app decides once whether to use the database or the files, and it never mixes the two for the same data. The JSON files are never deleted by the move: they stay as a frozen backup and as the way back.
 
@@ -55,12 +55,12 @@ The schema is defined in `app/web/backend/db/models.py` (SQLAlchemy) and created
 |---|---|
 | `app_setting` | Small non-secret settings as key and JSON value: `json_import` and `collection_import` (import done markers), `collection_import_mappings` (remembered CSV column mappings), `keep_request_text` |
 | `build` | A model project: id (a slug), title, source (generator, ai, import, editor or empty), dates |
-| `chat` | A chat: title, model, options, the build it is attached to, a message counter |
-| `message` | One chat message. The whole record is kept as JSON in `body` (including `_usage`, `_worker`, `_fast_path`), the same as a line of `messages.jsonl`. The id comes from the chat row under a row lock |
-| `worker_step` | A delegated worker's transcript lines |
-| `model_record` | A chat's published models and a build's versions: file path under `/data`, SHA-256, part count, warnings, origin. The file itself stays on disk |
+| `chat` | A build's quick-change history (or an old agent chat): title, the build it belongs to, a message counter |
+| `message` | One turn of such a history. The whole record is kept as JSON in `body` (including `_usage`, `_worker`, `_fast_path`), the same as a line of `messages.jsonl`. The id comes from the chat row under a row lock |
+| `worker_step` | Transcript lines of old agent chats; nothing writes it |
+| `model_record` | A build's versions: file path under `/data`, SHA-256, part count, warnings, origin. The file itself stays on disk |
 | `build_draft` | A build's open editor draft: base version, revisions, and an `extra` JSON column for the remaining draft keys |
-| `proposal` | An AI proposal for a build: summary, cost, warnings. The model file stays on disk. `chat_id` has no foreign key, because the proposal outlives its chat |
+| `proposal` | A proposal for a build: summary, warnings. The model file stays on disk |
 | `part_source` | One source of parts (an imported list, a set, or loose parts): metadata, the original upload as `csv_text`, totals |
 | `part_row` | Exact parts of a source: LDraw part number, LDraw colour code, quantity, position |
 | `part_review` | Approximate items (colour families) that are never counted as exact |
@@ -68,18 +68,18 @@ The schema is defined in `app/web/backend/db/models.py` (SQLAlchemy) and created
 | `part_log` | A source's change history, one row per log line, grouped in batches (used by undo) |
 | `part_note_log` | Change history of the notes |
 | `part_reservation` | Parts held by models the owner built |
-| `usage_event` | One row per LLM call (planner step, worker step, understanding call): tokens, cost. Kept forever, no foreign keys, so deleting a chat keeps the spend |
-| `request_log` | One row per describe or estimate request: which route decided, generator, timing, a 12-character hash of the text. The sentence is stored only if `keep_request_text` is on. Rows older than 180 days are deleted |
+| `usage_event` | One row per LLM call (kind `understand`): tokens, cost. Kept forever, no foreign keys, so deleting a build keeps the spend |
+| `request_log` | One row per quick change: which route decided, generator, timing, a 12-character hash of the text. The sentence is stored only if `keep_request_text` is on. Rows older than 180 days are deleted |
 | `import_run` | One row per run of the JSON importer, with its report |
-| view `cost_daily` | `usage_event` summed per day and kind |
+| view `cost_daily` | `usage_event` summed per day and kind, for reading by hand; no screen uses it |
 
 Rules worth knowing:
 
 - Versions are still **the model files in `generated/`**; a database record adds what a file cannot say (hash, part count, origin). At start, `builds.reconcile()` adds a record for any version file of a recorded build that has none.
-- Deleting a chat deletes its messages, steps and model records; its spend and its model files stay. Deleting a build deletes its version records, draft and proposals and detaches its chats.
+- Deleting a build deletes its version records, draft, proposals and quick-change history. Its spend stays. An old agent chat is detached and stays.
 - Not stored in the database: API keys and endpoints (`/config`), chat folders (renders, `workspace/`), editor state, work folders.
 - Known harmless differences from the files: JSON keys come back in the database's order, times have microsecond precision, and a chat that was never attached to a build has no `build_id` key.
-- **The toolkit command line never reads the database.** With the collection on PostgreSQL, every commit also writes a derived JSON copy into `/data/collection-export/`, regenerated completely at start. `collection_store.cli_store_args()` and `cli_environment()` point the toolkit and the AI's sandbox at that copy, so agent code gets the data without database access.
+- **The toolkit command line never reads the database.** With the collection on PostgreSQL, every commit also writes a derived JSON copy into `/data/collection-export/`, regenerated completely at start. `collection_store.cli_store_args()` and `cli_environment()` point the toolkit and the sandbox at that copy, so agent code gets the data without database access.
 
 ### Revisions so far
 
@@ -120,7 +120,7 @@ Rollback while the files are untouched: stop the app, set `LDRAW_NOVA_STORAGE=fi
 
 ### Security of the database
 
-- The password is a **file** (`/run/secrets/db_password`, readable by root and group 70), read only by the server. It is in no environment variable, so it does not show in `docker inspect`, `/api/environment` or the AI's scrubbed environment (`sandbox.py`). `db/engine.py` builds the connection from that file.
+- The password is a **file** (`/run/secrets/db_password`, readable by root and group 70), read only by the server. It is in no environment variable, so it does not show in `docker inspect`, `/api/environment` or the scrubbed environment of scripts (`sandbox.py`). `db/engine.py` builds the connection from that file.
 - `app/entrypoint.sh` adds a firewall rule that rejects TCP from the `agent` user to the database port (and to the app's own port). Settings shows "Sandbox isolation: on" when both rules are active.
 - The database is on an internal Docker network with no route to the internet, and nothing outside the app container can reach it.
 - The app role cannot create roles or databases; the superuser role cannot log in over the network.
@@ -157,7 +157,7 @@ bash scripts/restore.sh -y backups/obd-<stamp>.dump none  # database only, no qu
 | `app/web/backend/collection_pg.py`, `collection_store.py` | Parts collection in PostgreSQL and the switch |
 | `app/web/backend/migrate_json.py`, `migrate_collection.py` | The importers, verify and export |
 | `app/web/backend/usage_log.py`, `request_log.py` | Cost history and request log writes, pruning |
-| `app/web/backend/routers/costs_api.py` | `GET /api/costs`, request-log setting |
+| `app/web/backend/routers/request_log_api.py` | The request-log setting |
 | `app/db/initdb/10-roles.sh`, `app/db/backup-loop.sh` | Roles at first start; scheduled backups |
 | `scripts/backup.sh`, `scripts/restore.sh` | Backup and restore |
 
@@ -203,7 +203,7 @@ With `NET_ADMIN` the entrypoint applies the firewall rule, so the isolation test
 
 | Test file | Covers |
 |---|---|
-| `tests/test_database.py` | Migrations (upgrade, downgrade, models agree with revisions, schema equals the reference SQL, concurrent starts), request log and its pruning, cost events and `/api/costs` |
+| `tests/test_database.py` | Migrations (upgrade, downgrade, models agree with revisions, schema equals the reference SQL, concurrent starts), request log and its pruning, cost events |
 | `tests/test_database_isolation.py` | The agent user cannot reach the database |
 | `tests/test_pg_store.py` | Both stores give the same results; numbering and versions under concurrency; cascades |
 | `tests/test_migrate_json.py` | Importer: dry run, commit, verify, idempotence, tampering, export round trip, first start |

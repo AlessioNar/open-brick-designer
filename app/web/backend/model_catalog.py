@@ -11,12 +11,8 @@ from pathlib import Path
 
 import litellm
 
-import inventories
-
-EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 _PROFILES = json.loads(Path(__file__).with_name("model_catalog_data.json").read_text())
 CATALOG = [entry for entry in _PROFILES if entry["preset"]]
-OPENROUTER_CATALOG = [entry for entry in CATALOG if entry["model"].startswith("openrouter/")]
 
 
 # Prices and cache terms read from https://platform.claude.com/docs/en/about-claude/pricing on 2026-10-23. They
@@ -63,57 +59,3 @@ def _profile(model: str) -> dict:
             "pricing": {"input": rate("input_cost_per_token"), "output": rate("output_cost_per_token"), "currency": "USD"} if info else None,
             "source_label": "LiteLLM catalogue" if info else None,
             "source_url": None, "verified_at": None}
-
-
-def builder_supported(model: str) -> bool:
-    spec = profile(model)
-    return spec["tools"] is True and spec["vision"] is True
-
-
-def entry_profile(entry: dict) -> dict:
-    params = entry["litellm_params"]
-    spec = profile(params["model"])
-    metadata = (entry.get("_connection_test") or {}).get("metadata")
-    if metadata:
-        spec.update(copy.deepcopy(metadata))
-    extra = params.get("extra_body") or {}
-    configured = (extra.get("reasoning", {}).get("effort") or params.get("reasoning_effort")
-                  or params.get("output_config", {}).get("effort"))
-    if configured in spec["efforts"]:
-        spec["default_effort"] = configured
-    return spec
-
-
-def validate_options(entry: dict, options: dict | None) -> dict:
-    value = {"mode": "agent", "permissions": "ask", "effort": None, "context_tokens": None, "budget_eur": None, **(options or {})}
-    if value["mode"] not in ("plan", "agent"):
-        raise ValueError("Unknown mode")
-    if value["permissions"] not in ("ask", "full", "read_only"):
-        raise ValueError("Unknown permission setting")
-    if not isinstance(value.get("confirm_with_documents", False), bool):
-        raise ValueError("confirm_with_documents must be true or false")
-    spec = entry_profile(entry)
-    if value["effort"] is None:
-        value["effort"] = spec["default_effort"]
-    if value["context_tokens"] is None:
-        value["context_tokens"] = spec["context_window"]
-    if value["effort"] and value["effort"] not in spec["efforts"]:
-        raise ValueError("This effort is not supported by the selected model")
-    if value["context_tokens"] is not None and value["context_tokens"] not in spec["context_budgets"]:
-        raise ValueError("This context budget is not supported by the selected model")
-    budget = value["budget_eur"]
-    if budget is not None:
-        if isinstance(budget, bool) or not isinstance(budget, (int, float)) or not 0 < budget <= 1000:
-            raise ValueError("The budget must be an amount in euros above 0 and up to 1000")
-        prices = spec.get("pricing") or {}
-        if prices.get("input") is None or prices.get("output") is None or prices.get("currency") != "USD":
-            raise ValueError("This model has no known prices, so a budget cannot be enforced")
-    worker = value.get("worker_model_id", True)
-    if worker is True:                                    # not given: the Settings / env default
-        import llm_config                                 # lazy: llm_config imports this module
-        worker = llm_config.default_worker_id()
-    if worker is not None and not isinstance(worker, str):
-        raise ValueError("The worker model must be a model id or empty")
-    value["worker_model_id"] = worker or None
-    inventories.validate_parts_options(value)
-    return value

@@ -16,7 +16,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import time
 from pathlib import Path
 from typing import Optional
@@ -229,10 +228,6 @@ class Index:
         return sorted(found.values(), key=lambda c: c["updated_at"], reverse=True)
 
 
-def chats_for_slug(store: ChatStore, slug: str) -> list[dict]:
-    return Index(store).chats_of(slug)
-
-
 def forget(store: ChatStore, slug: str) -> None:
     """A deleted build leaves the database (its folder and files are removed by the caller)."""
     if store.pg:
@@ -304,37 +299,3 @@ def summary(store: ChatStore, slug: str, record: dict, index: Index, groups: dic
             "latest": latest, "chats": len(index.chats_of(slug)),
             "latest_origin": origin_of(store, slug, files[-1]["path"], index) if files else None,
             "pending": bool(latest) and is_pending(latest)}
-
-
-def older_chats(store: ChatStore) -> list[dict]:
-    """Chats not linked to any build: no build_id and no published model that belongs to a build."""
-    slugs = set(all_slugs(store))
-    result = []
-    for chat in store.list_chats():
-        if chat.get("build_id"):
-            continue
-        refs = store.models(chat["id"])
-        if any(slug_of_file(Path(ref["model"]).name) in slugs for ref in refs
-               if store.resolve(chat["id"], ref["model"]).is_file()):
-            continue
-        result.append(chat)
-    return result
-
-
-def chat_build(store: ChatStore, chat: dict) -> Optional[str]:
-    """The build a chat belongs to: attached, else the slug of its latest published model that still exists."""
-    if chat.get("build_id"):
-        return chat["build_id"]
-    for ref in reversed(store.models(chat["id"])):
-        path = store.resolve(chat["id"], ref["model"])
-        if path.is_file():
-            return slug_of_file(path.name)
-    return None
-
-
-def copy_into_generated(store: ChatStore, slug: str, source: Path, suffix: str = ".mpd") -> Path:
-    """Reserve the next version file for the build and copy `source` there."""
-    settings.GENERATED_DIR.mkdir(parents=True, exist_ok=True)
-    target = settings.GENERATED_DIR / f"{slug}-v{next_version(slug)}{suffix}"
-    shutil.copyfile(source, target)
-    return target

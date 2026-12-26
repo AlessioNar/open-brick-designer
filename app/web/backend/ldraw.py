@@ -4,9 +4,8 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Iterable, Optional
+from typing import Iterable
 
 import settings
 from build_index import index_parts
@@ -116,88 +115,3 @@ def title_of(lines: Iterable[str]) -> str:
     if len(words) < 2 or words[0] != "0" or words[1].startswith(TITLE_SKIP):
         return ""
     return words[1].strip()
-
-
-@dataclass
-class Validation:
-    content: str
-    title: str = ""
-    warnings: list[str] = field(default_factory=list)
-    part_count: int = 0
-    submodels: list[str] = field(default_factory=list)
-    unknown_parts: dict[str, list[dict]] = field(default_factory=dict)
-
-
-def _file_name(line: str) -> str:
-    return line.split("FILE", 1)[1].strip()
-
-
-def _ref_id(name: str) -> str:
-    return name.strip().lower().replace("\\", "/")
-
-
-def validate_model(content: str, main_name: str, description: Optional[str] = None) -> Validation:
-    """Normalise and sanity-check an LDraw model. Problems become warnings for
-    the agent to act on, not hard errors: LeoCAD will still try to render it.
-
-    The result always starts with `0 FILE <name>`; with `description`, a title
-    line is added right after it (line 2) unless the model already has one."""
-    content = content.lstrip("﻿").replace("\r\n", "\n").replace("\r", "\n")
-    lines = content.split("\n")
-    while lines and not lines[0].strip():
-        lines.pop(0)
-    if not lines or not lines[0].startswith("0 FILE"):
-        lines.insert(0, f"0 FILE {main_name}")
-    if description and not title_of(lines[:3]):
-        lines.insert(1, "0 " + " ".join(description.split()))
-    content = "\n".join(lines)
-    if not content.endswith("\n"):
-        content += "\n"
-
-    result = Validation(content=content, title=title_of(lines[:3]))
-    local_files = {_ref_id(_file_name(l)) for l in lines if l.startswith("0 FILE")}
-    result.submodels = [_file_name(l) for l in lines if l.startswith("0 FILE")]
-    known_ids, known_colours = library_ids(), colours()
-    bad_colours: set[str] = set()
-
-    for number, line in enumerate(lines, start=1):
-        words = line.split()
-        if not words or words[0] == "0":
-            continue
-        kind = words[0]
-        expected = {"1": 15, "2": 8, "3": 11, "4": 14, "5": 14}.get(kind)
-        if expected is None:
-            result.warnings.append(f"line {number}: unknown line type {kind!r}")
-            continue
-        if len(words) < expected:
-            result.warnings.append(f"line {number}: type {kind} line needs {expected} fields, got {len(words)}")
-            continue
-        colour = words[1]
-        if not colour.lower().startswith("0x2"):
-            try:
-                if int(colour) not in known_colours and int(colour) not in (16, 24):
-                    bad_colours.add(colour)
-            except ValueError:
-                result.warnings.append(f"line {number}: colour {colour!r} is not a number")
-        numbers = words[2:14] if kind == "1" else words[2:expected]
-        try:
-            [float(n) for n in numbers]
-        except ValueError:
-            result.warnings.append(f"line {number}: non-numeric coordinates/matrix")
-            continue
-        if kind == "1":
-            result.part_count += 1
-            # The file name is everything after the 14th field and may contain spaces.
-            ref = _ref_id(line.split(None, 14)[14])
-            if ref not in local_files and ref not in known_ids and ref not in result.unknown_parts:
-                stem = ref.rsplit("/", 1)[-1].removesuffix(".dat").removesuffix(".ldr")
-                result.unknown_parts[ref] = find_parts(stem, limit=3)
-
-    if bad_colours:
-        result.warnings.append(f"unknown colour codes (not in LDConfig.ldr): {', '.join(sorted(bad_colours))}")
-    for ref, suggestions in result.unknown_parts.items():
-        hint = "; ".join(f'{s["id"]} ({s["description"]})' for s in suggestions) or "no close matches"
-        result.warnings.append(f"unknown part/submodel {ref!r} — not in the library or this file. Similar: {hint}")
-    if result.part_count == 0:
-        result.warnings.append("the model contains no parts (no type-1 lines)")
-    return result

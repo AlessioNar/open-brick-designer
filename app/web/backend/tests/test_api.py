@@ -67,19 +67,6 @@ def test_api_404s_are_json_not_the_spa(client):
     assert client.get("/some/client/route").status_code in (200, 404)          # SPA fallback when built
 
 
-def test_llm_keys_are_masked_and_kept(client):
-    created = client.post("/api/llm-models", json={
-        "model_name": "t", "litellm_params": {"model": "anthropic/claude-sonnet-5", "api_key": "sk-ant-secret-1234"}}).json()
-    assert created["litellm_params"]["api_key"] == "••••"
-    updated = client.put(f"/api/llm-models/{created['id']}", json={
-        "model_name": "renamed", "litellm_params": {"model": "anthropic/claude-sonnet-5", "api_key": "••••1234"}}).json()
-    assert updated["model_name"] == "renamed"
-    stored = json.loads((settings.CONFIG_DIR / "models.json").read_text())
-    assert next(m for m in stored["models"] if m["id"] == created["id"])["litellm_params"]["api_key"] == "sk-ant-secret-1234"
-    assert (settings.CONFIG_DIR / "models.json").stat().st_mode & 0o077 == 0     # 0600
-    assert "sk-ant-secret" not in client.get("/api/llm-models/export").text
-
-
 def test_output_folder_is_never_served(client, data_dir: Path):
     (data_dir / "output" / "some-chat").mkdir(parents=True, exist_ok=True)
     (data_dir / "output" / "some-chat" / "NOTES.md").write_text("private")
@@ -154,27 +141,6 @@ def test_my_models_notes_and_zip(client, data_dir: Path):
         assert zf.read("clash.md") == (generated / "clash.md").read_bytes()
 
 
-def test_chat_api_resolves_model_references(client, store, data_dir: Path):
-    import settings as s
-    chat = store.create_chat()
-    model = s.GENERATED_DIR / "referenced.mpd"
-    model.write_text("0 FILE referenced.ldr\n0 Referenced from a chat\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n")
-    model.with_suffix(".md").write_text("## A model built in chat\n\nThe full notes.")
-    ref = store.add_model(chat["id"], "Referenced", model, warnings=["w"])
-    store.add_message(chat["id"], {"role": "tool", "tool_call_id": "x", "content": "ok",
-                                   "_models": [ref["id"]], "_images": ["../../generated/referenced.png"]})
-    detail = client.get(f"/api/chats/{chat['id']}").json()
-    m = detail["models"][ref["id"]]
-    assert m["model_url"] == "/files/generated/referenced.mpd" and m["description"] == "Referenced from a chat"
-    assert m["warnings"] == ["w"]
-    assert m["info_heading"] == "A model built in chat"
-    listing = client.get("/api/models").json()
-    assert {"id": chat["id"], "title": "New chat"} in next(x for x in listing["models"] if x["file"] == "referenced.mpd")["chats"]
-    assert client.delete(f"/api/chats/{chat['id']}").status_code == 200
-    assert model.exists()                                                       # models outlive their chat
-    assert client.get("/api/chats/..%2F..%2Fetc").status_code == 404
-
-
 def test_glb_export_with_mpd2glb(client, data_dir: Path):
     import glb
     generated = data_dir / "generated"
@@ -207,13 +173,3 @@ def test_glb_export_with_mpd2glb(client, data_dir: Path):
     for bad in ("/files/generated/..%2F..%2Fetc%2Fpasswd", "/files/generated/nope.mpd", "/files/chats/a/b.mpd",
                 "/files/output/x/y.mpd", "/files/generated/glb-test.png", "https://example.com/x.mpd"):
         assert client.get("/api/glb", params={"url": bad}).status_code == 404, bad
-
-
-def test_chat_list_and_detail_carry_turn_stats(client, store):
-    chat = store.create_chat()
-    store.add_message(chat["id"], {"role": "user", "content": "build"})
-    store.add_message(chat["id"], {"role": "assistant", "content": "ok", "_usage": {"prompt": 1, "completion": 1}})
-    row = next(c for c in client.get("/api/chats").json()["chats"] if c["id"] == chat["id"])
-    assert row["turn_steps"] == 1 and row["duration_s"] is not None
-    totals = client.get(f"/api/chats/{chat['id']}").json()["usage"]
-    assert totals["turn_steps"] == 1 and totals["steps"] == 1

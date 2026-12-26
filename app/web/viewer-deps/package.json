@@ -5,9 +5,8 @@
   "type": "module",
   "scripts": {
     "test": "node --test test/viewer.browser.mjs",
-    "test:editor": "node --test --test-concurrency=1 test/editor.browser.mjs",
     "test:canvas": "node --test --test-concurrency=1 test/canvas.browser.mjs",
-    "test:core": "node --test test/editor-core.test.mjs"
+    "test:core": "node --test test/editor-core.test.mjs test/editor-add.test.mjs"
   },
   "dependencies": {
     "three": "npm:super-three@0.181.0"

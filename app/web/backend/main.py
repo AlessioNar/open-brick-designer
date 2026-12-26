@@ -1,4 +1,4 @@
-"""FastAPI app: chat API + SSE, LLM settings, file/library routes, 3D viewer and SPA.
+"""FastAPI app: builds, editor, parts and sets, model settings, MCP, file/library routes, 3D viewer and SPA.
 
 Run (the image's default CMD):
     uvicorn main:app --app-dir /app/web/backend --host 0.0.0.0 --port 8000
@@ -27,11 +27,10 @@ import generator_bridge
 import db
 import mcp_server
 import request_log
-import run_state
 import sandbox
 import settings
 from db import migrate as db_migrate
-from routers import builds_api, chats, collection, costs_api, describe_api, editor, editor_palette, environment, files, inventories, llm_models, models_gallery, pipeline, reservations, set_detail, spa, templates_api, understand_api, workspace_api
+from routers import builds_api, collection, editor, editor_palette, environment, files, inventories, llm_models, models_gallery, request_log_api, reservations, set_detail, spa, templates_api, workspace_api
 import builds
 import migrate_json
 import collection_store
@@ -85,8 +84,6 @@ async def lifespan(_app: FastAPI):
         yield
     pruning.cancel()
     await asyncio.to_thread(db.dispose)
-    for chat_id in list(run_state._runs):
-        await run_state.cancel(chat_id)
     await build_worker.shutdown()
 
 
@@ -195,14 +192,14 @@ async def same_origin_api(request: Request, call_next):
         if size > limit * 1024 * 1024:
             return JSONResponse({"detail": f"Request exceeds {limit} MB"}, status_code=413)
     response = await call_next(request)
-    if request.url.path.startswith("/api/environment") or request.url.path.endswith("/edit"):
+    if request.url.path.startswith("/api/environment"):
         response.headers["Cache-Control"] = "no-store"
     return response
 
 
 app.add_middleware(ChunkedBodyLimit)   # outermost: also guards bodies the middlewares above never see in full
 
-for module in (builds_api, costs_api, environment, llm_models, chats, editor, editor_palette, models_gallery, files, inventories, collection, reservations, set_detail, understand_api, describe_api, pipeline, workspace_api, templates_api):
+for module in (builds_api, request_log_api, environment, llm_models, editor, editor_palette, models_gallery, files, inventories, collection, reservations, set_detail, workspace_api, templates_api):
     app.include_router(module.router)
 app.router.routes.append(mcp_server.route)      # /mcp: tools for coding agents outside the app
 spa.mount_static(app)

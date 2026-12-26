@@ -41,7 +41,6 @@ import usage_log
 
 log = logging.getLogger("ldraw-nova.understand")
 
-DEFAULT_MODEL = "anthropic/claude-haiku-5-5"
 MAX_REQUEST_CHARS = 2000          # a longer message is cut: the step reads a request, not a document
 MAX_OUTPUT_TOKENS = 500           # per-message cap from the proposal (3.5k in, 500 out)
 TOOL_NAME = "emit_spec"
@@ -576,7 +575,7 @@ async def understand(text: str, *, current_spec: Optional[dict] = None, previous
                      use_rules: bool = True, context: str = "") -> Result:
     """One user message -> a spec.v1 dict, with the cost of getting it.
 
-    `params` are the resolved litellm parameters of the chat's worker model (inference.params_for); None means no
+    `params` are the resolved litellm parameters of the quick-changes model; None means no
     model is configured and only rules answer. A malformed answer is retried once (the error is told to the model in
     the variable tail, the cached prefix is untouched); a second failure falls back to the keyword rules.
     """
@@ -628,27 +627,11 @@ async def understand(text: str, *, current_spec: Optional[dict] = None, previous
     return result
 
 
-async def model_params(llm_id: Optional[str] = None) -> Optional[dict]:
-    """Resolved litellm parameters of the model that reads requests, or None when none is configured.
-
-    Order: the given entry id, LDRAW_NOVA_UNDERSTAND_LLM_ID, the Settings "Understanding model", a configured entry
-    that runs DEFAULT_MODEL (Haiku 5.5), then the main model. Any model that handles a forced tool call works
-    (Mistral Small 4 included).
-    """
-    import os
-
-    import inference
+def model_params() -> Optional[dict]:
+    """The parameters of the model chosen in Settings, or None when there is none or its key is not set (rules only)."""
     import llm_config
-    wanted = llm_id or os.environ.get("LDRAW_NOVA_UNDERSTAND_LLM_ID", "").strip() or llm_config.understanding_default()
-    entry = llm_config.get(wanted) if wanted else None
-    if entry is None:
-        entries, main_id = llm_config.builder_entries()
-        usable = [e for e in entries if not llm_config.unsupported(e)]
-        entry = (next((e for e in usable if e["litellm_params"].get("model") == DEFAULT_MODEL), None)
-                 or next((e for e in usable if e["id"] == main_id), None))
-    if entry is None or llm_config.unsupported(entry):
-        return None
+    entry = llm_config.current()
     try:
-        return await inference.params_for(entry, {})
-    except ValueError:      # its key is not set: the rules answer alone
+        return llm_config.resolve_params(entry) if entry else None
+    except ValueError:
         return None

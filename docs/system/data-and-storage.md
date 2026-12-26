@@ -2,7 +2,7 @@
 
 Everything the app keeps lives in three places: Docker volumes that survive restarts (your models, settings and database), read-only reference data baked into the Docker image (the LDraw parts library, the bundled reference models, the sets catalogue), and caches that can be rebuilt. This page says which is which, where each folder is, and what is a plain file versus a row in PostgreSQL.
 
-The short rule: **model files are always files. Chats, builds, drafts, proposals, the parts collection, the request log and the cost history are rows in PostgreSQL**, with JSON files as the fallback and the frozen backup. Secrets are files in a separate volume the AI's code cannot read. The table list and the switch between files and database are in [database.md](database.md).
+The short rule: **model files are always files. Builds, drafts, proposals, quick-change history, the parts collection, the request log and the cost history are rows in PostgreSQL**, with JSON files as the fallback and the frozen backup. Secrets are files in a separate volume that agent code cannot read. The table list and the switch between files and database are in [database.md](database.md).
 
 ## How it works
 
@@ -14,7 +14,7 @@ flowchart TB
     W[Frontend and viewer /opt/web]
   end
   subgraph vols[Docker volumes]
-    D[data: /data models, chats, builds, parts lists, work folders]
+    D[data: /data models, builds, parts lists, work folders]
     C[config: /config LLM entries and API keys, root only]
     S[secrets: /run/secrets database passwords]
   end
@@ -28,7 +28,7 @@ flowchart TB
 
 - The app container mounts `data` at `/data`, `config` at `/config` and `secrets` read-only at `/run/secrets`. The database lives in its own container with its own volume; the app reaches it over an internal Docker network.
 - The volumes are **named volumes, not host folders**, because file access through a bind mount is slow on Windows and macOS. A new empty `data` volume is filled from `app/data/generated/` in the image, which contains the showcase models.
-- The agent's code runs as a different user (`agent`). It can write only to its own work folders and `generated/`. It cannot read `/config`, `/run/secrets` or the database (firewall rule in `app/entrypoint.sh`). See [security.md](security.md).
+- A coding agent's scripts run as a different user (`agent`). They can write only to the work folders and `generated/`. They cannot read `/config`, `/run/secrets` or the database (firewall rule in `app/entrypoint.sh`). See [security.md](security.md).
 
 ### Volumes
 
@@ -36,8 +36,8 @@ Defined in `app/docker-compose.yml`. The compose project is called `ldraw-nova-d
 
 | Volume | Mounted at | Holds |
 |---|---|---|
-| `ldraw-nova-docker_data` | `/data` in the app | Models, chats, builds, parts lists, work folders, caches |
-| `ldraw-nova-docker_config` | `/config` in the app | `models.json` (LLM entries), `environment.json` (keys and variables), `generators.json` (cache of the generator registry). Folder mode 0700, root only |
+| `ldraw-nova-docker_data` | `/data` in the app | Models, builds, parts lists, work folders, caches |
+| `ldraw-nova-docker_config` | `/config` in the app | `models.json` (the quick-change models), `environment.json` (keys and variables), `generators.json` (cache of the generator registry). Folder mode 0700, root only |
 | `ldraw-nova-docker_db` | `/var/lib/postgresql` in the `db` container | PostgreSQL data. Not mounted in the app |
 | `ldraw-nova-docker_secrets` | `/run/secrets` | The two generated database passwords, root-owned, mode 0440 |
 | `ldraw-nova-docker_backups` | `/backups` in the `db-backup` container | Scheduled dumps. Only exists when the opt-in `backup` profile is used |
@@ -50,29 +50,29 @@ The folder names are set in `app/web/backend/settings.py` (and `leocad_render.py
 
 | Path | Contents | Served to the browser |
 |---|---|---|
-| `generated/` | Every saved model version: `<slug>-vN.mpd` (an MPD is one LDraw file holding a model and its sub-models), plus a `.png` snapshot and a `.csv` parts list. This is "My Builds". The AI's code can write here. | Yes, through `/files/` |
-| `builds/<slug>/` | A build's workspace. With the database in use: `proposals/<id>.mpd`, `edit.json`, `output/` (the editor's `plan.json`, `state.json`, `preview.mpd`). In files mode also `build.json`, `models.jsonl` (version log), `draft.json`, `proposals/<id>.json` | Through the API only |
-| `chats/<chat-id>/` | Always `renders/` and `workspace/`. In files mode also `chat.json`, `messages.jsonl`, `models.jsonl`, `workers/<id>.jsonl` | Yes (`chats/` is served) |
-| `output/<chat-id>/` | The AI's work folder: scripts, plans, `NOTES.md`, scratch files. `/opt/ldraw-nova/output` is a symlink to it | **Never** served; reachable only through the chat artifact API |
+| `generated/` | Every saved model version: `<slug>-vN.mpd` (an MPD is one LDraw file holding a model and its sub-models), plus a `.png` snapshot and a `.csv` parts list. This is "My Builds". Agent code can write here. | Yes, through `/files/` |
+| `builds/<slug>/` | A build's workspace. With the database in use: `proposals/<id>.mpd`, `edit.json`, `output/` (the editor's `plan.json`, `state.json`, `preview.mpd`, and what a coding agent's scripts write: this is their work folder). In files mode also `build.json`, `models.jsonl` (version log), `draft.json`, `proposals/<id>.json` | Through the API only |
+| `chats/<chat-id>/` | In files mode, a build's quick-change history: `chat.json`, `messages.jsonl`. Also the files of old agent chats | Yes (`chats/` is served) |
+| `output/<chat-id>/` | Work folders of old agent chats. A new quick-change history also gets an empty one | **Never** |
 | `inventories/` | Parts lists as files: `<id>.json`, `<id>.csv`, `<id>.log.jsonl`, plus dot-files for notes, reservations and CSV mappings. Used when the collection is in files mode, and kept as the frozen backup after the import | Through the API |
 | `collection-export/` | Only with the collection in PostgreSQL: a derived JSON copy that the toolkit command line reads (it never reads the database). Rebuilt at start and after each change | No |
 | `templates/` | The person's own build templates (`<id>.json`) made by "Make this a template" | No |
 | `cache/part-thumbs/`, `cache/set-images/`, `cache/set-images-settings.json` | Part thumbnails, set pictures and the "download catalogue pictures" switch | Through the API |
 | `_migration/` | Reports written by the JSON importer (`report-<time>.json`) | No |
 
-The web server serves only `generated` and `chats` (`settings.WEB_DIRS`, checked again on the resolved path in `routers/files.py`, so `../output` cannot be reached). Files are sent with a `sandbox` content-security policy because AI code can write any file type into `generated/`.
+The web server serves only `generated` and `chats` (`settings.WEB_DIRS`, checked again on the resolved path in `routers/files.py`, so `../output` cannot be reached). Files are sent with a `sandbox` content-security policy because agent code can write any file type into `generated/`.
 
 ### What is a file and what is a row
 
 | Data | Where | Why |
 |---|---|---|
 | Model versions (`.mpd`, `.png`, `.csv`) | Files in `generated/` | Big, easy to copy out, other programs read them. What exists is what is on disk |
-| Chats, messages, worker transcripts, published-model records | PostgreSQL (files as fallback) | Queries, safe numbering, no half-written files |
+| Quick-change history, version records | PostgreSQL (files as fallback) | Queries, safe numbering, no half-written files |
 | Builds, drafts, proposals (the records) | PostgreSQL (files as fallback); a proposal's `.mpd` stays a file | Same |
 | Parts collection | PostgreSQL (files as fallback) | Same, with change history |
 | Request log, cost history | PostgreSQL only | Telemetry; without the database they are not recorded |
-| LLM entries and API keys | Files in `/config` | Must stay out of the database and out of reach of agent code |
-| Editor state, AI work folders, renders, caches | Files | Working data, rebuilt or discarded freely |
+| Quick-change models and API keys | Files in `/config` | Must stay out of the database and out of reach of agent code |
+| Editor state, work folders, caches | Files | Working data, rebuilt or discarded freely |
 | Templates | Files in `templates/` | Read directly by the toolkit |
 
 ### Baked into the image (read-only)
@@ -102,7 +102,7 @@ SQLite appears only here, as read-only reference data and search caches (`ldraw-
 
 `scripts/backup.sh` writes a PostgreSQL dump (`obd-<stamp>.dump`), a tarball of the data volume (`obd-data-<stamp>.tgz`) and a tarball of `/config` (`obd-config-<stamp>.tgz`, readable by you only: it holds the API keys in clear text; `BACKUP_CONFIG=0` skips it). The data tarball contains `generated`, `builds`, `inventories`, `templates` and `chats`. It does **not** contain:
 
-- `output/` (the agents' work folders): copy it yourself if you care;
+- `output/` (work folders of old agent chats): copy it yourself if you care;
 - `cache/` and `collection-export/`: rebuilt automatically.
 
 Details, restore and the scheduled-backup profile are in [database.md](database.md).
@@ -115,7 +115,7 @@ Details, restore and the scheduled-backup profile are in [database.md](database.
 | `leocad_render.py` | Defines `DATA_DIR`, `GENERATED_DIR`, `OUTPUT_DIR` from `LDRAW_NOVA_DATA_DIR` |
 | `app/web/backend/paths.py` | `safe_join()`, `rel_to()`: safe path handling |
 | `app/web/backend/fsutil.py` | `atomic_write()` and the shared collection lock |
-| `app/web/backend/storage.py` | Chooses PostgreSQL or files for chats and builds |
+| `app/web/backend/storage.py` | Chooses PostgreSQL or files for builds and quick-change history |
 | `app/web/backend/store.py` | `ChatStore`, the file implementation; `get_store()` picks the backend |
 | `app/web/backend/pg_store.py`, `pg_builds.py` | The PostgreSQL implementation |
 | `app/web/backend/collection_store.py`, `collection_files.py`, `collection_pg.py` | The same choice for the parts collection |
@@ -130,7 +130,7 @@ Details, restore and the scheduled-backup profile are in [database.md](database.
 - **Add reference data to the image.** Put the source in the repo, copy it in `app/Dockerfile`, and read it from `settings.py` (path override) rather than hard-coding `/opt/...`.
 - **Write a file.** Use `fsutil.atomic_write()`; resolve user-supplied names with `paths.safe_join()`.
 - **Add a new kind of stored record.** If it has to be queried or numbered, it belongs in PostgreSQL (see [database.md](database.md)); if it is a document someone else opens, keep it a file.
-- **Do not put secrets under `/data`.** The AI's code can write into parts of that volume. Secrets go in `/config` or `/run/secrets`.
+- **Do not put secrets under `/data`.** Agent code can write into parts of that volume. Secrets go in `/config` or `/run/secrets`.
 
 ## Testing it
 

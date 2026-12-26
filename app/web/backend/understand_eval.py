@@ -4,9 +4,7 @@ Run the live check ONCE, on purpose (it makes one model call per golden prompt, 
 
     docker compose exec ldraw-nova-app bash -c "cd /app/web/backend && python3 understand_eval.py --live"
 
-It uses the model chosen by `understand.model_params()` (Settings understanding model, else LDRAW_NOVA_UNDERSTAND_LLM_ID,
-else a configured anthropic/claude-haiku-5-5 entry), or `--llm-id <id>` for a specific configured entry (a Mistral
-Small 4 entry works too). Without `--live` nothing is called. Prints the family / colour / edit match rates, median
+It uses the model chosen in Settings. Without `--live` nothing is called. Prints the family / colour / edit match rates, median
 cost and latency, and every mismatch; `--json FILE` also saves the rows.
 """
 from __future__ import annotations
@@ -81,7 +79,6 @@ async def run_golden(params: Optional[dict], *, use_rules: bool = False, limit: 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--live", action="store_true", help="really call the provider (required)")
-    parser.add_argument("--llm-id", help="id of a configured LLM entry (default: understand.model_params())")
     parser.add_argument("--limit", type=int, help="only the first N golden prompts")
     parser.add_argument("--rules", action="store_true", help="let the free rules answer what they can (default: every prompt goes to the model)")
     parser.add_argument("--json", help="write the per-prompt rows to this file")
@@ -90,9 +87,9 @@ def main() -> None:
         parser.error("refusing to call a provider without --live")
 
     async def go():
-        params = await understand.model_params(args.llm_id)
+        params = understand.model_params()
         if not params:
-            raise SystemExit("No model configured: add a Haiku 5.5 / Mistral Small 4 entry in Settings or pass --llm-id.")
+            raise SystemExit("No model: choose one in Settings and save its key.")
         print(f"model: {params['model']}")
         return await run_golden(params, use_rules=args.rules, limit=args.limit)
 

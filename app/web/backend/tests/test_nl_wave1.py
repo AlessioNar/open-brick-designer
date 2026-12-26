@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+import builds
 import fast_path
 import generator_bridge
 import settings
@@ -26,11 +27,7 @@ TINY = ("0 FILE tiny.ldr\n0 Two bricks\n0 Name: tiny.ldr\n0 Author: Tests\n0 !LD
 @pytest.fixture(autouse=True)
 def registry(monkeypatch):
     generator_bridge.set_registry(REGISTRY)
-    monkeypatch.setattr(fast_path, "history_stats", lambda force=False: None)
-
-    async def no_model(llm_id=None):
-        return None
-    monkeypatch.setattr(understand, "model_params", no_model)
+    monkeypatch.setattr(understand, "model_params", lambda: None)
     yield
     generator_bridge.set_registry(None)
 
@@ -138,28 +135,6 @@ def test_a_role_edit_is_one_free_step_with_a_report():
 
 # ---- hint and decision agree ------------------------------------------------------------------------------------
 
-PROMPTS = next((p for p in (Path("/opt/ldraw-nova/docs/plans/active/nl-review/prompts.json"),
-                            *(parent / "docs/plans/active/nl-review/prompts.json" for parent in Path(__file__).resolve().parents)) if p.is_file()), None)
-
-
-@pytest.mark.skipif(PROMPTS is None, reason="docs/plans/active/nl-review/prompts.json is not mounted")
-def test_hint_and_decision_agree_on_the_54_prompts():
-    contexts = {"new": (None, None),
-                "house": ({"generator": "house", "params": dict(ENTRIES["house"]["defaults"])}, {"has_model": True}),
-                "car": ({"generator": "grand-tourer", "params": dict(ENTRIES["grand-tourer"]["defaults"])}, {"has_model": True}),
-                "nongen": (None, {"has_model": True, "parts": 120, "roles": {"roof": 14, "wall": 80}})}
-    rows = json.loads(PROMPTS.read_text(encoding="utf-8"))["prompts"]
-    assert len(rows) == 54
-    disagree = []
-    for row in rows:
-        current, context = contexts[row["ctx"]]
-        hint = fast_path.rules_guess(row["text"], current, context)["route"]
-        said = decide(row["text"], current, context)["route"]
-        if hint != said:
-            disagree.append((row["id"], row["text"], hint, said))
-    agreement = 1 - len(disagree) / len(rows)
-    assert agreement >= 0.9, (agreement, disagree)
-
 
 # ---- the workspace: real toolkit --------------------------------------------------------------------------------
 
@@ -217,11 +192,8 @@ def test_make_the_roof_blue_on_an_imported_build_changes_the_model_in_place(clie
     after = view(client, slug)
     assert count_colour(after["mpd"], 320) < roof_before / 2 and count_colour(after["mpd"], 1) >= reply["changes"][0]["count"]
     assert reply["took_ms"] < 20000
-    turns = get_store().messages(reply["chat_id"])
+    turns = get_store().messages(builds.get(get_store(), slug)["chats"][-1])
     assert turns[-1]["_fast_path"]["changes"][0]["label"] == "roof colour" and turns[-1]["_fast_path"]["cost_eur"] == 0.0
-    # the next hint knows the build: a role edit is free, not "AI build: EUR 1-2"
-    hint = client.get("/api/describe/estimate", params={"text": "make the door white", "build_id": slug}).json()
-    assert hint["route"] == "edit" and hint["hint"].startswith("Fast path: free")
     client.post(f"/api/builds/{slug}/editor/undo", json={"base_revision": after["revision"]})
     assert count_colour(view(client, slug)["mpd"], 320) == roof_before
 

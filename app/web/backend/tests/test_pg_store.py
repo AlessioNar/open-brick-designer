@@ -90,7 +90,8 @@ def scenario(store, tag: str) -> dict:
     v1.write_text(TINY, encoding="utf-8")
     builds._groups_cache = (None, {})
     builds.record_version(store, slug, "House", v1, "generator", ["careful"], source={"kind": "generator", "generator": "house", "params": {"w": 8}})
-    v2 = builds.copy_into_generated(store, slug, v1)
+    v2 = settings.GENERATED_DIR / f"{slug}-v2.mpd"
+    shutil.copyfile(v1, v2)
     builds.record_version(store, slug, "House", v2, "editor")
     builds._groups_cache = (None, {})
     out["versions"] = [(v["version"], v["path"].name.replace(slug, "<slug>")) for v in builds.versions(slug)]
@@ -111,7 +112,7 @@ def scenario(store, tag: str) -> dict:
     out["draft"] = shape(workspace.read_draft(store, key))
     out["draft_keys"] = sorted(workspace.read_draft(store, key))
     # proposals
-    made = [workspace.create_proposal(store, slug, TINY2, chat["id"], TINY, 0.0123, ["warned"]) for _ in range(3)]
+    made = [workspace.create_proposal(store, slug, TINY2, TINY, ["warned"]) for _ in range(3)]
     listed = workspace.list_proposals(store, slug)
     out["proposals"] = shape(listed)
     out["proposal_ids_in_order"] = [p["id"] for p in listed] == [m["id"] for m in made]
@@ -119,13 +120,6 @@ def scenario(store, tag: str) -> dict:
     workspace.delete_proposal(store, slug, made[0]["id"])
     out["proposals_after_delete"] = len(workspace.list_proposals(store, slug))
     out["proposal_gone"] = workspace.proposal_file(store, slug, made[0]["id"])
-    # workers
-    sink = store.worker_sink(chat["id"], "abcd1234")
-    sink.add({"role": "user", "content": "task"})
-    sink.add({"role": "assistant", "content": "done", "_usage": {"prompt": 1, "completion": 1}})
-    out["worker"] = shape(store.worker_messages(chat["id"], "abcd1234"))
-    out["worker_none"] = store.worker_messages(chat["id"], "00000000")
-    out["sink_messages"] = shape(sink.messages())
     # deleting
     store.delete_chat(chat["id"])
     out["deleted"] = [store.get_chat(chat["id"]), store.messages(chat["id"]), store.models(chat["id"])]
@@ -230,19 +224,18 @@ def test_model_records_carry_sha256_and_part_count(database, clean_data):
 def test_deleting_a_chat_cascades_but_keeps_the_spend_and_the_files(database, clean_data):
     import usage_log
     from sqlalchemy import func, select
-    from db.models import Message, ModelRecord, UsageEvent, WorkerStep
+    from db.models import Message, ModelRecord, UsageEvent
     store = pg_store(database)
     chat = store.create_chat()
     store.add_message(chat["id"], {"role": "user", "content": "x"})
-    store.worker_sink(chat["id"], "11112222").add({"role": "user", "content": "t"})
     path = settings.GENERATED_DIR / "kept.mpd"
     path.write_text(TINY, encoding="utf-8")
     store.add_model(chat["id"], "Kept", path, [])
     usage_log.record("agent", {"prompt": 5, "completion": 1, "cost_usd": 0.5}, "m", chat_id=chat["id"], message_id=1)
     store.delete_chat(chat["id"])
     with database.session_scope() as session:
-        counts = [session.scalar(select(func.count()).select_from(t)) for t in (Message, WorkerStep, ModelRecord, UsageEvent)]
-    assert counts == [0, 0, 0, 1] and path.exists()
+        counts = [session.scalar(select(func.count()).select_from(t)) for t in (Message, ModelRecord, UsageEvent)]
+    assert counts == [0, 0, 1] and path.exists()
 
 
 def test_deleting_a_build_detaches_its_chats(database, clean_data):
@@ -273,19 +266,10 @@ def test_reconcile_adopts_files_nobody_recorded(database, clean_data):
     assert [(r.version, r.origin, r.parts) for r in rows] == [(1, None, 2), (2, None, 2)] and all(r.sha256 for r in rows)
 
 
-def test_a_proposal_outlives_its_chat(database, clean_data):
-    store = pg_store(database)
-    slug, _ = builds.create(store, "Keep proposal")
-    chat = store.create_chat(build_id=slug)
-    made = workspace.create_proposal(store, slug, TINY2, chat["id"], TINY)
-    store.delete_chat(chat["id"])
-    assert workspace.list_proposals(store, slug)[0]["chat_id"] == chat["id"] and made["id"]
-
-
 def test_old_proposals_are_pruned_to_the_newest_twenty(database, clean_data):
     store = pg_store(database)
     slug, _ = builds.create(store, "Many")
-    made = [workspace.create_proposal(store, slug, TINY2, None, TINY)["id"] for _ in range(workspace.MAX_PROPOSALS + 3)]
+    made = [workspace.create_proposal(store, slug, TINY2, TINY)["id"] for _ in range(workspace.MAX_PROPOSALS + 3)]
     kept = [p["id"] for p in workspace.list_proposals(store, slug)]
     assert kept == made[-workspace.MAX_PROPOSALS:]
 

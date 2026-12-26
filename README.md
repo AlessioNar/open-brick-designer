@@ -1,20 +1,21 @@
 # <img src="img/open-brick-designer.svg" width="40" alt=""> Open Brick Designer
 
-Open Brick Designer is a web app for designing LEGO© models as [LDraw](https://www.ldraw.org/) files, in a 3D workspace, with rules and generators doing most of the work and an AI agent as an opt-in extra. It is a fork of [anteloc/ldraw-nova](https://github.com/anteloc/ldraw-nova); the toolkit it packages keeps that name (`ldraw_tools`, `./ldraw-agent`).
+Open Brick Designer is a web app for designing LEGO© models as [LDraw](https://www.ldraw.org/) files, in a 3D workspace, with rules and generators for quick changes, and an MCP server so your own coding agent can design in it too. It is a fork of [anteloc/ldraw-nova](https://github.com/anteloc/ldraw-nova); the toolkit it packages keeps that name (`ldraw_tools`, `./ldraw-agent`).
 
 ## What's in it
 
-- **App shell:** a slim top bar with **Home**, **My Builds**, **My Parts**, **My Sets**, **Costs** and **Settings**.
+- **App shell:** a slim top bar with **Home**, **My Builds**, **My Parts**, **My Sets** and **Settings**.
 - **Builds:** every model is a build with numbered versions and one editable draft. Start one empty, describe it in words, or import a model file.
-- **Workspace:** an always-3D editor where you place and edit parts, with the build's chat beside the canvas. You can view, play step by step, render, and export (`.mpd`, Blender-ready `.glb`).
-- **Deterministic first:** one cheap LLM call reads your request, then generators build what they can for free (buildings, houses, vehicles, spaceships). The paid AI agent runs only after you agree to a price.
+- **Workspace:** an always-3D editor where you place and edit parts, with your requests and parts beside the canvas. You can view, play step by step, render, and export (`.mpd`, Blender-ready `.glb`).
+- **Deterministic first:** rules, and at most one cheap LLM call, read your request; generators then build what they can for free (buildings, houses, vehicles, spaceships).
+- **Coding agents over MCP:** connect Claude Code or another agent for anything bigger. It edits your draft or sends back a whole model as a proposal, which you keep or discard ([setup](docs/system/agents-over-mcp.md)).
 - **Building grammar:** one compositional generator for buildings, with 26 presets from cottages and shops to pagodas, lighthouses and modular buildings.
 - **Roles and templates:** parts in any model get roles (wall, roof, trim, glass…), so you can edit by role ("make the roof red") and stretch templates derived from real builds.
 - **My Parts:** your loose pieces and imported lists (Brickit/Pileometer, Rebrickable, BrickLink), searched and edited together, with a colour review for uncertain pieces. Builds can check what you are missing.
 - **My Sets:** the sets you own, added by number from an offline catalogue of about 20k LEGO sets, from another brand, or by hand, as picture cards with part counts. Also here: which sets and models are built and holding parts, and what you can build from what you own.
-- **Reference library:** 1,821 annotated real LEGO models that the generators and the agent learn from.
+- **Reference library:** 1,821 annotated real LEGO models that the generators and coding agents learn from.
 - **Ontology:** roles, build components and validity rules are RDF (SKOS, OWL, SHACL) in `ontology/`, published as Turtle in [docs/ns/](docs/ns/) with a [SPARQL cookbook](docs/ontology/SPARQL.md).
-- **LLM providers:** Anthropic, OpenAI, Mistral and OpenRouter via LiteLLM, with per-request cost tracking.
+- **LLM providers:** Anthropic, OpenAI, Mistral or OpenRouter via LiteLLM, for the one small model that reads quick changes. Optional.
 
 How it all fits together is in [docs/system/](docs/system/README.md). Plans and their status are in [docs/plans/](docs/plans/README.md); open work is tracked in [GitHub issues](https://github.com/AlessioNar/open-brick-designer/issues).
 
@@ -29,11 +30,11 @@ docker compose build
 docker compose up -d
 ```
 
-Open **http://localhost:8765**, then add an LLM provider key in **Settings**. Stop with `docker compose down`.
+Open **http://localhost:8765**, and make a build. In **Settings** you can add an LLM provider key for quick changes and see how to connect a coding agent. Stop with `docker compose down`.
 
 - The app only listens on `localhost`. To reach it from other devices, set `LDRAW_NOVA_WEB_BIND=0.0.0.0` in `app/.env`. There is no login, so only do this on networks you trust.
-- Builds, chats and parts live in the Docker volume `ldraw-nova-docker_data`, and the request log, the cost history and (after the one-time import, see [docs/system/database.md](docs/system/database.md)) the chats and builds in PostgreSQL. `docker compose down -v` deletes both; `bash scripts/backup.sh` backs them up (see [docs/system/database.md](docs/system/database.md)). Copy models out with `docker cp ldraw-nova-app:/data/generated ./my-models`.
-- A [TypeSafe](https://typesafe.ai/) key (optional, in **Settings**) turns on [Jev](https://github.com/anteloc/jev-rerank) semantic search for the AI agent's part and model lookups. Without it, search falls back to full-text (BM25) ranking.
+- Builds and parts live in the Docker volume `ldraw-nova-docker_data`, and the request log, the cost history and (after the one-time import, see [docs/system/database.md](docs/system/database.md)) the builds in PostgreSQL. `docker compose down -v` deletes both; `bash scripts/backup.sh` backs them up (see [docs/system/database.md](docs/system/database.md)). Copy models out with `docker cp ldraw-nova-app:/data/generated ./my-models`.
+- A [TypeSafe](https://typesafe.ai/) key (optional, in **Settings**) turns on [Jev](https://github.com/anteloc/jev-rerank) semantic search for a coding agent's part and model lookups. Without it, search falls back to full-text (BM25) ranking.
 
 ## Reference models
 
@@ -51,7 +52,7 @@ python3 tools/models_pack.py add my-set-12345-1.mpd  # add or replace a model
 - Lint with [ruff](https://docs.astral.sh/ruff/) 0.17.1: `ruff check` from the repo root (rules in `ruff.toml`), or `pre-commit run --all-files`.
 - Frontend types: `npm run build` in `app/web/frontend`.
 - CI builds the image and runs the backend and toolkit tests inside it on every pull request. Dev mode and common tasks are in [docs/system/operations.md](docs/system/operations.md).
-- Guides for the AI agent (vehicles, Technic, mechanisms, geometry, validation…) start at [instructions.md](instructions.md) and [docs/agent/](docs/agent/).
+- Guides for coding agents (vehicles, Technic, mechanisms, geometry, validation…) start at [instructions.md](instructions.md) and [docs/agent/](docs/agent/).
 
 ## Acknowledgements
 

@@ -98,7 +98,17 @@ def test_empty_build_opens_an_editable_plan(client):
     assert opened.json()["draft"]["base_version"] is None and opened.json()["draft"]["changes"] == 0
     assert opened.json()["plan"]["sections"][0]["steps"] == [[]]            # truly empty, no skeleton brick
     ws = client.get(f"/api/builds/{slug}/workspace").json()
-    assert ws["versions"] == [] and ws["generator"] is None and ws["proposals"] == [] and ws["chat_id"] is None
+    assert ws["versions"] == [] and ws["generator"] is None and ws["proposals"] == []
+
+
+def test_two_first_requests_open_one_draft(client):
+    slug = make_build(client, "ws race")
+    store = get_store()
+
+    async def both():
+        return await asyncio.gather(*(workspace_api._open(store, slug, None, False) for _ in range(2)))
+    first, second = asyncio.run(both())
+    assert first["revision"] == second["revision"]
 
 
 def test_a_draft_can_be_emptied_but_an_empty_model_is_not_saved_as_a_version(client):
@@ -207,9 +217,8 @@ def test_describe_regenerates_for_generator_and_edit_routes_and_spends_nothing_o
 
 
 def test_describe_turns_are_saved_in_the_build_chat(client, monkeypatch):
-    """One history per build: the fast path's turns (text, route, changes, cost 0, timing) land in the attached chat,
-    previous_text defaults to the last user message, and the agent later reads the turns as ordinary history."""
-    import history
+    """One history per build: the turns (text, route, changes, cost 0, timing) are kept with it, and previous_text defaults to
+    the last message."""
     slug = make_build(client, "ws chat")
     seen = []
 
@@ -221,38 +230,28 @@ def test_describe_turns_are_saved_in_the_build_chat(client, monkeypatch):
         "a house": {"route": "generator", "generator": "house", "title": "House", "params": {"width": 8}, "notes": ["width clamped to 8"], "cost_eur": 0.0},
         "wider": {"route": "edit", "generator": "house", "params": {"width": 12}, "notes": [],
                   "changes": [{"param": "width", "label": "Width", "from": 8, "to": 12}], "cost_eur": 0.0},
-        "a castle": {"route": "needs_ai", "reason": "no generator", "spec": {"intent": "new_model", "subject": {"kind": "castle"}},
-                     "estimate": {"eur_low": 1.0, "eur_high": 2.0, "minutes_low": 3, "minutes_high": 6}},
+        "a castle": {"route": "needs_ai", "reason": "no generator", "spec": {"intent": "new_model", "subject": {"kind": "castle"}}},
         "hmm": {"route": "clarify", "question": "What?"},
     }
     monkeypatch.setattr(fast_path, "describe", fake)
-    assert client.get(f"/api/builds/{slug}/workspace").json()["chat_id"] is None
+    history = lambda: builds.get(get_store(), slug)["chats"]  # noqa: E731
+    assert history() == []
     first = client.post(f"/api/builds/{slug}/draft/describe", json={"text": "a house"}).json()
-    chat_id = first["chat_id"]
-    assert chat_id and first["took_ms"] >= 0
-    assert client.get(f"/api/builds/{slug}/workspace").json()["chat_id"] == chat_id
+    [chat_id] = history()
+    assert first["took_ms"] >= 0
     client.post(f"/api/builds/{slug}/draft/describe", json={"text": "wider"})
     client.post(f"/api/builds/{slug}/draft/describe", json={"text": "a castle", "previous_text": "explicit"})
     hmm = client.post(f"/api/builds/{slug}/draft/describe", json={"text": "hmm"}).json()
-    assert hmm["choices"] and hmm["chat_id"] == chat_id                      # chips for a one-question answer
+    assert hmm["choices"] and history() == [chat_id]                      # chips for a one-question answer
     assert seen == [None, "a house", "explicit", "a castle"]                  # previous_text: given, else the last user message
     messages = get_store().messages(chat_id)
     assert [m["role"] for m in messages] == ["user", "assistant"] * 4
     edit_turn = messages[3]["_fast_path"]
     assert edit_turn["route"] == "edit" and edit_turn["cost_eur"] == 0.0 and edit_turn["changes"][0]["label"] == "Width" and "took_ms" in edit_turn
-    assert "width clamped to 8" in messages[1]["content"]
-    # the agent sees the turns, and the understood spec of the needs_ai turn, as normal history without our metadata
-    sent = history.llm_history(messages, False, lambda ref: None)
-    assert [m["content"] for m in sent if m["role"] == "user"] == ["a house", "wider", "a castle", "hmm"]
-    assert "castle" in sent[5]["content"] and "Waiting for the person to confirm" in sent[5]["content"]
-    assert not any(k.startswith("_") for m in sent for k in m)
-    # persist=false leaves the chat alone; a note is for the person only
+    assert "Built House" in messages[1]["content"]
+    # persist=false leaves the history alone
     client.post(f"/api/builds/{slug}/draft/describe", json={"text": "wider", "persist": False})
     assert len(get_store().messages(chat_id)) == 8
-    client.post(f"/api/builds/{slug}/chat/note", json={"text": "Cancelled."})
-    note = get_store().messages(chat_id)[-1]
-    assert note["_ui_only"] and note["role"] == "assistant"
-    assert all(m["content"] != "Cancelled." for m in history.llm_history(get_store().messages(chat_id), False, lambda ref: None))
 
 
 def test_describe_by_rules_needs_no_model(client, monkeypatch):
@@ -318,30 +317,26 @@ def test_part_usage_expands_submodels_and_colour_16():
     assert workspace.part_usage(text) == {("3001", 4): 1, ("3001", 1): 1, ("3003", 2): 2}
 
 
-def publish_from_chat(client, slug, text):
-    store = get_store()
-    chat = client.post(f"/api/builds/{slug}/chat", json={"new": True}).json()
-    ctx = tools.ToolContext(chat["id"], store, lambda *_: None)
+def propose(slug, text):
+    ctx = tools.ToolContext(get_store().build_key(slug), get_store())
     ctx.work_dir.mkdir(parents=True, exist_ok=True)
     (ctx.work_dir / "model.mpd").write_text(text)
-    result = asyncio.run(tools.t_publish_model(ctx, "output/model.mpd", "Whatever Name"))
-    return chat, result
+    return asyncio.run(tools.propose(ctx, "output/model.mpd"))
 
 
-def test_a_chat_publish_becomes_a_proposal_accepted_as_one_undo_step(client):
+def test_a_proposal_is_accepted_as_one_undo_step(client):
     slug = make_build(client, "ws proposals", TINY)
-    chat, result = publish_from_chat(client, slug, THREE)
-    assert not result.models and "waiting for review" in json.loads(result.content)["message"]
+    assert "waits for review" in propose(slug, THREE)["message"]
     assert [p.name for p in settings.GENERATED_DIR.glob(f"{slug}-v*.mpd")] == [f"{slug}-v1.mpd"]    # no new version
-    listed = client.get(f"/api/builds/{slug}/proposals").json()["proposals"]
+    listed = client.get(f"/api/builds/{slug}/workspace").json()["proposals"]
     assert len(listed) == 1
     proposal = listed[0]
-    assert {k: proposal["summary"][k] for k in ("added", "removed", "moved")} == {"added": 1, "removed": 0, "moved": 0} and proposal["chat_id"] == chat["id"]
+    assert {k: proposal["summary"][k] for k in ("added", "removed", "moved")} == {"added": 1, "removed": 0, "moved": 0}
     assert sum(row["added"] for row in proposal["summary"]["parts"]) == 1
-    assert set(proposal) >= {"id", "created_at", "summary", "cost_eur", "chat_id"}
+    assert set(proposal) >= {"id", "created_at", "summary", "cost_eur"}
     assert (get_store().builds_dir / slug / "proposals" / f"{proposal['id']}.mpd").is_file()
     ws = client.get(f"/api/builds/{slug}/workspace").json()
-    assert ws["proposals"] == listed and ws["chat_id"] == chat["id"] and ws["draft"] is None
+    assert ws["proposals"] == listed and ws["draft"] is None
     assert [v["version"] for v in ws["versions"]] == [1]
     preview = client.get(f"/api/builds/{slug}/proposals/{proposal['id']}.mpd")
     assert preview.status_code == 200 and preview.text == THREE
@@ -362,9 +357,9 @@ def test_a_chat_publish_becomes_a_proposal_accepted_as_one_undo_step(client):
 
 def test_discard_a_proposal_and_accept_without_a_draft(client):
     slug = make_build(client, "ws discard", TINY)
-    publish_from_chat(client, slug, THREE)
-    publish_from_chat(client, slug, THREE.replace("3003.dat", "3005.dat"))
-    first, second = client.get(f"/api/builds/{slug}/proposals").json()["proposals"]
+    propose(slug, THREE)
+    propose(slug, THREE.replace("3003.dat", "3005.dat"))
+    first, second = client.get(f"/api/builds/{slug}/workspace").json()["proposals"]
     assert client.post(f"/api/builds/{slug}/proposals/{first['id']}/discard").json()["proposals"] == [second]
     assert not (get_store().builds_dir / slug / "proposals" / f"{first['id']}.mpd").exists()
     assert client.post(f"/api/builds/{slug}/proposals/{first['id']}/discard").status_code == 404
@@ -376,7 +371,7 @@ def test_discard_a_proposal_and_accept_without_a_draft(client):
 def test_workspace_get_shape(client):
     slug = make_build(client, "ws shape", TINY)
     ws = client.get(f"/api/builds/{slug}/workspace").json()
-    assert set(ws) == {"build", "versions", "draft", "generator", "proposals", "chat_id", "chat_mode", "agent_chat"}
+    assert set(ws) == {"build", "versions", "draft", "generator", "proposals"}
     assert ws["build"]["id"] == slug and ws["draft"] is None and ws["proposals"] == []
     version = ws["versions"][0]
     assert set(version) >= {"version", "file", "origin", "parts", "changes", "parts_check"}
@@ -438,8 +433,6 @@ def test_the_palette_of_a_build_uses_the_whole_collection(client, parts_lists):
     blue = next(c for c in item["colours"] if c["colour"] == 4)
     assert blue["owned"] == 4 and blue["used"] == 1 and blue["available"] == 3          # 3 + 1 from two lists, 1 used in the draft
     assert not any(c["colour"] == 2 for c in item["colours"])                           # the red 3001 is not owned
-    check = client.post(f"/api/builds/{slug}/editor/palette/check", json={"part": "3001", "colour": 2}).json()
-    assert check["allowed"] is True and check["warning"] == "Not in your inventory"
 
 
 def test_the_palette_of_a_build_without_parts_lists_refuses_inventory_search(client, monkeypatch, tmp_path):
@@ -449,14 +442,7 @@ def test_the_palette_of_a_build_without_parts_lists_refuses_inventory_search(cli
     assert client.get(f"/api/builds/{slug}/editor/palette?query=3001&inventory_only=true").status_code == 400
 
 
-# --- who answers: the fast path or the AI agent ------------------------------------------------------------------------
-
-CASTLE_TURNS = [
-    ("user", "Design a castle from my parts, step by step."),
-    ("assistant", "Step 1 is the keep. Should I go ahead with step 2?"),
-    ("user", "yes"),
-    ("assistant", "Step 2 added the curtain wall. Should I go ahead with step 3?"),
-]
+# --- quick changes that ask first ------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -474,45 +460,7 @@ def _no_describe(monkeypatch):
     monkeypatch.setattr(fast_path, "describe", boom)
 
 
-def _agent_chat(slug, turns):
-    from routers.builds_api import attached_chat
-    store = get_store()
-    chat = attached_chat(store, slug)
-    for role, text in turns:
-        store.add_message(chat["id"], {"role": role, "content": text})
-    return chat["id"]
-
-
-def test_replay_owner_conversation_goes_to_the_agent(client, monkeypatch, house_registry):
-    """The agent asked "Should I go ahead with step 3?": colour words and 'step 4' are for the agent, not the fast path."""
-    slug = make_build(client, "ws castle", TINY)
-    client.post(f"/api/builds/{slug}/draft/regenerate", json={"generator": "house", "params": {}})
-    chat_id = _agent_chat(slug, CASTLE_TURNS)
-    changes = client.get(f"/api/builds/{slug}/workspace").json()["draft"]["changes"]
-    assert client.get(f"/api/builds/{slug}/workspace").json()["chat_mode"] == "ai"
-    _no_describe(monkeypatch)
-    for text in ("Please go on. However this time, let's be agnostic of colors for the render and consider all bricks as dark grey.",
-                 "What about step 4, I am speaking of the castle."):
-        reply = client.post(f"/api/builds/{slug}/draft/describe", json={"text": text})
-        assert reply.status_code == 200 and reply.json()["route"] == "agent" and reply.json()["chat_mode"] == "ai"
-        assert reply.json()["draft"]["changes"] == changes
-    assert len(get_store().messages(chat_id)) == len(CASTLE_TURNS)           # nothing was written here
-
-
-def test_quick_mode_applies_a_whole_edit_and_ai_mode_does_not(client, monkeypatch, house_registry):
-    slug = make_build(client, "ws modes", TINY)
-    client.post(f"/api/builds/{slug}/draft/regenerate", json={"generator": "house", "params": {}})
-    assert client.get(f"/api/builds/{slug}/workspace").json()["chat_mode"] == "quick"
-    quick = client.post(f"/api/builds/{slug}/draft/describe", json={"text": "make the roof blue"}).json()
-    assert quick["route"] == "edit" and quick["chat_mode"] == "quick"
-    _agent_chat(slug, CASTLE_TURNS)
-    ai = client.post(f"/api/builds/{slug}/draft/describe", json={"text": "make the roof green"}).json()
-    assert ai["route"] == "agent" and ai["draft"]["changes"] == quick["draft"]["changes"]
-    forced = client.post(f"/api/builds/{slug}/draft/describe", json={"text": "make the roof green", "quick": True}).json()
-    assert forced["route"] == "edit" and forced["changes"][0]["to"] == "green"
-
-
-def test_a_reply_with_no_agent_gets_a_clarify_about_the_build(client, monkeypatch, house_registry):
+def test_a_reply_to_nothing_gets_a_clarify_about_the_build(client, monkeypatch, house_registry):
     slug = make_build(client, "ws clarify", TINY)
     client.post(f"/api/builds/{slug}/draft/regenerate", json={"generator": "house", "params": {}})
     _no_describe(monkeypatch)
@@ -521,10 +469,6 @@ def test_a_reply_with_no_agent_gets_a_clarify_about_the_build(client, monkeypatc
     assert any(c.startswith("make the") for c in reply["choices"]) and "Ask the AI" not in reply["choices"]
     follow = client.post(f"/api/builds/{slug}/draft/describe", json={"text": "What about step 4?"}).json()
     assert follow["route"] == "clarify" and "Ask the AI" not in follow["choices"]
-    _agent_chat(slug, [("user", "hi"), ("assistant", "Done.")])
-    client.post(f"/api/builds/{slug}/draft/describe", json={"text": "yes", "quick": True})
-    last = client.post(f"/api/builds/{slug}/draft/describe", json={"text": "yes"}).json()   # a quick turn doesn't end the AI conversation
-    assert last["route"] == "agent"
 
 
 def test_edit_words_inside_a_long_instruction_are_not_applied(client, monkeypatch, house_registry):
@@ -534,13 +478,10 @@ def test_edit_words_inside_a_long_instruction_are_not_applied(client, monkeypatc
     client.post(f"/api/builds/{slug}/draft/regenerate", json={"generator": "house", "params": {}})
     before = client.get(f"/api/builds/{slug}/workspace").json()["draft"]["changes"]
 
-    async def params(llm_id=None):
-        return object()
-
     async def understood(text, **kw):
         return understand.Result(spec={"intent": "edit", "subject": {"family": "house"}, "confidence": 0.9,
                                        "edits": [{"op": "set_colour", "target": "body", "value": "Dark Bluish Gray"}]}, source="llm")
-    monkeypatch.setattr(understand, "model_params", params)
+    monkeypatch.setattr(understand, "model_params", lambda: object())
     monkeypatch.setattr(understand, "understand", understood)
     reply = client.post(f"/api/builds/{slug}/draft/describe", json={
         "text": "Please tidy up the layout of the rooms and this time consider all bricks as dark grey."}).json()

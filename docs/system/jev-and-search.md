@@ -1,12 +1,12 @@
 # Jev and search
 
-Search in Open Brick Designer comes in two kinds. Almost every search box in the app is plain local text matching: it is free, instant, and needs no key. The one exception is **Jev**, an optional paid semantic search that only the AI agent can use, when it looks for reference parts and models. Without a Jev key the agent quietly uses local keyword search instead, and nothing else changes.
+Search in Open Brick Designer comes in two kinds. Almost every search box in the app is plain local text matching: it is free, instant, and needs no key. The one exception is **Jev**, an optional paid semantic search that coding agents can use, when they look for reference parts and models. Without a Jev key the same command uses local keyword search instead, and nothing else changes.
 
 Backend paths are relative to `app/web/backend/`, frontend paths to `app/web/frontend/src/`. "Semantic" means matching by meaning ("something round for a window") rather than by exact words. "FTS" is SQLite's full-text search, which ranks rows by the words they contain using the BM25 formula (a standard keyword relevance score). "Jev" is the relevance model from TypeSafe (model `jev-1.13.0`) that scores how well a text description matches a query, from 0 to 1.
 
 ## How it works
 
-**The short answer.** Jev is used only by the paid AI agent, and only when the agent runs `./ldraw-agent discover search ...` (through its `run_toolkit` tool) or calls `jev-rerank` directly. Its researcher workers can do the same. Jev is never used by the fast path, the understanding model, the generators, the editor parts palette, My Parts, My Sets, what-can-I-build, or the parts check.
+**The short answer.** Jev is used only when a coding agent's script runs `./ldraw-agent discover search ...` or `jev-rerank` in the sandbox, through the MCP tool `run_script` ([agents-over-mcp.md](agents-over-mcp.md)). Jev is never used by the fast path, the understanding model, the generators, the editor parts palette, My Parts, My Sets, what-can-I-build, or the parts check.
 
 ```mermaid
 flowchart TD
@@ -37,31 +37,29 @@ The result always says which engine ran: `engine_requested`, `engine_used` (`jev
 
 | Where the person or agent searches | What is searched | Engine | Code |
 |---|---|---|---|
-| Workspace **Parts tab**, and the 3D editor palette (library mode) | All LDraw parts by number and description | Substring match, every word must appear. Exact code first, then shorter descriptions | `routers/editor_palette.py` `editor_palette()` runs `./ldraw-agent search parts`; `ldraw_tools/commands/library.py` `run_search()`. Front end: `components/workspace/PartsPanel.tsx`, `components/editor/Palette.tsx` |
-| Same panels, **"My parts" switch** | Owned parts of the selected inventories | Substring match on part and description | `editor_palette()` runs `./ldraw-agent inventory search`; `ldraw_tools/inventory.py` `search_owned()` |
+| Workspace **Parts tab**, "Full library" | All LDraw parts by number and description | Substring match, every word must appear. Exact code first, then shorter descriptions | `routers/editor_palette.py` `editor_palette()` runs `./ldraw-agent search parts`; `ldraw_tools/commands/library.py` `run_search()`. Front end: `components/workspace/PartsPanel.tsx` |
+| Same tab, **"Your parts"** | Owned parts of every parts list | Substring match on part and description | `editor_palette()` runs `./ldraw-agent inventory search`; `ldraw_tools/inventory.py` `search_owned()` |
 | **My Parts, collection** search box | The merged collection, grouped by part | Words must appear in part number, description, category or note. A size like `2x4` is read separately and compared to the part's size. A colour word ("red", "dark grey") narrows the colours shown. Filters for colour, category, size and source. No fuzzy matching | `collection.py` `browse()`, `_tokens()`; `GET /api/collection/parts`; `components/parts/CollectionView.tsx` |
 | **My Parts, one parts list** | Rows of one list | Every word in part number or description, sorted by quantity | `inventories.py` `detail()`; `components/parts/InventoryDetailView.tsx` |
 | **Quick add** ("20 red 2x4 bricks") | The LDraw part index and colour table | A small grammar, not a search: quantity, colour words, size, shape words or part number. Typos are corrected only toward known words and reported. Italian words work through a synonym table. No model call | `quick_add.py` `parse_line()`; `POST /api/collection/quick-add/parse` |
 | **Add a set** dialog | The set catalogue | Every word in set number, name or theme; an exact number first, then newest | `set_catalog.py` `Catalog.search()`; `GET /api/catalog/sets`; `components/parts/AddSetDialog.tsx` |
 | **My Sets** page, and the set detail page | The person's own sets / a set's part rows | Filter in the browser: name, number or source; part number, name or colour | `components/parts/SetsView.tsx`, `pages/SetDetail.tsx` |
 | **What can I build** (text filter) | The 1,821 reference models | Words in file name plus description, then ranked by how much of the model the person's bricks cover (not by text relevance) | `ldraw_tools/buildable.py` `rank()`; `buildable.py` runs it; `components/parts/BuildablePanel.tsx` |
-| **My Builds** filter | Builds and model files | Filter in the browser: title; file name, heading, description or chat title | `pages/Builds.tsx`, `pages/Models.tsx` |
-| **Model picker** in a chat | The models the person has added | Filter in the browser on name, provider and model id | `components/ModelPicker.tsx` |
+| **My Builds** filter | Builds and model files | Filter in the browser: title; file name, heading or description | `pages/Builds.tsx`, `pages/Models.tsx` |
 | **Fast path** and the understanding model | Nothing is searched. The model reads the sentence into a spec, and a generator is chosen by matching kind and family names | No search | `understand.py`, `fast_path.py` `choose()` |
-| Agent tool **`my_parts`** | The chat's selected parts lists | Substring match, up to 5 queries per call | `tools.py` `t_my_parts()`, `parts_steering.py` |
-| Agent tool **`buildable_models`** | Reference models ranked by the person's parts | As what-can-I-build | `tools.py` `t_buildable_models()` |
-| Agent: `./ldraw-agent search parts` | Library parts | Substring match | `library.py` |
-| Agent: `./ldraw-agent search models` and `search submodels` | Model and submodel descriptions | SQLite **FTS5**, ranked by BM25, with paging. Falls back to plain AND terms if the database file is missing | `ldraw_tools/resources.py` `search_models()` |
-| **Agent: `./ldraw-agent discover search parts, models or submodels`** | The three `*_JEV` views, then filtered and de-duplicated | **Jev when a key is set, else FTS5 with BM25** (`--engine auto`) | `ldraw_tools/discovery.py` `search()`, `resolve_engine()` |
-| Agent: direct `jev-rerank ...` in a shell | Whatever table it names | Jev only, no fallback | Suggested in the toolkit's `instructions.md` |
-| Unknown-part suggestions in `ldraw.py` | The built parts index | Simple scored word match | `ldraw.py` `find_parts()`. Only that file's own validation helper calls it, and the app does not call the helper |
+| MCP tool **`find_parts`** | The built parts index | Word match with a simple score | `mcp_server.py` `find_parts()`, `ldraw.py` `find_parts()` |
+| MCP tool **`my_parts`** | Every parts list, or those kept in one place; parts of built sets are left out unless asked for | Substring match | `mcp_server.py` `my_parts()` runs `./ldraw-agent inventory search` |
+| Script: `./ldraw-agent search parts` | Library parts | Substring match | `library.py` |
+| Script: `./ldraw-agent search models` and `search submodels` | Model and submodel descriptions | SQLite **FTS5**, ranked by BM25, with paging. Falls back to plain AND terms if the database file is missing | `ldraw_tools/resources.py` `search_models()` |
+| **Script: `./ldraw-agent discover search parts, models or submodels`** | The three `*_JEV` views, then filtered and de-duplicated | **Jev when a key is set, else FTS5 with BM25** (`--engine auto`) | `ldraw_tools/discovery.py` `search()`, `resolve_engine()` |
+| Script: direct `jev-rerank ...` | Whatever table it names | Jev only, no fallback | Suggested in the toolkit's `instructions.md` |
 
-The only engine that costs money is Jev, and only the bold rows can reach it.
+The only engine that costs money is Jev, and only the last two rows can reach it. "Script" means Python run with `run_script`.
 
 Two search paths work differently from the rest and are worth knowing:
 
 - **The fast path does not search.** A typed request goes to the understanding model or the rules, which produce a structured spec. A generator is then picked by name. See [request-lifecycle.md](request-lifecycle.md).
-- **Server-side versus browser-side.** The collection, parts lists, parts palette, set catalogue and what-can-I-build filter on the server. My Sets, My Builds, set detail rows and the model picker filter a list the browser already holds.
+- **Server-side versus browser-side.** The collection, parts lists, parts palette, set catalogue and what-can-I-build filter on the server. My Sets, My Builds and set detail rows filter a list the browser already holds.
 
 ## Keys and where Jev gets its credentials
 
@@ -75,16 +73,15 @@ flowchart LR
   T -->|1st choice| E1[TYPESAFE_API_KEY = TypeSafe key<br/>direct to TypeSafe]
   JO -->|2nd choice| E2["TYPESAFE_API_KEY = the Jev OpenRouter key<br/>TYPESAFE_BASE_URL = https://openrouter.ai/api<br/>TYPESAFE_DEFAULT_MODEL = typesafe/jev-1.13"]
   OR -->|3rd choice| E3[same as 2nd, with the MAIN OpenRouter key]
-  E1 & E2 & E3 --> RC["tools.run_command:<br/>environment of every agent tool process"]
+  E1 & E2 & E3 --> RC["tools.run_command:<br/>environment of scripts and commands<br/>run for a coding agent"]
   RC --> D[discover search / jev-rerank]
 ```
 
-- **Order.** `toolkit.py` `jev_source()` and `jev_environment()` take the first non-empty key in the order above. With none, the environment is empty and the agent uses FTS. Only values saved in Settings or passed into the container count. A literal key typed into one model entry does not.
-- **Only agent tool processes get it.** `tools.py` `run_command()` adds the Jev variables and tells the sandbox to redact the key from output. The build worker, the editor palette and the buildable ranking use `toolkit.environment()` without it.
+- **Order.** `toolkit.py` `jev_source()` and `jev_environment()` take the first non-empty key in the order above. With none, the environment is empty and FTS is used. Values saved in Settings or passed into the container count.
+- **Only a coding agent's scripts and commands get it.** `tools.py` `run_command()` adds the Jev variables and tells the sandbox to redact the key from output. The build worker, the editor palette and the buildable ranking use `toolkit.environment()` without it.
 - **Settings shows which key is used.** `GET /api/environment` returns `jev_source`: `typesafe`, `jev_openrouter`, `openrouter` or `none`. If it is `openrouter`, Settings warns that the main key is readable by agent code (`components/EnvironmentSettings.tsx`).
 - **Why a separate key exists.** Agent code runs as the sandbox user and can read its own environment, so it can read whichever key Jev uses. `JEV_OPENROUTER_API_KEY` lets the person give Jev its own OpenRouter key with a low spend cap. Do not let it fall through to the main key. See [security.md](security.md).
-- **What the agent is told.** `prompts/system.md` tells the agent to run `discover search` and to record the engine used in `NOTES.md`. The discovery guide inlined into its prompt depends on the key: `docs/agent/reference-discovery.md` (the Jev procedure) with a key, or `docs/agent/reference-discovery-fts.md` (short keyword queries, try synonyms) without one (`toolkit.py` `guide_paths()`, `KEYWORD_GUIDE`). The choice depends on the configured key alone, so it is stable within a chat.
-- **Workers.** Researcher workers may run `discover` too, inside the same request budget (`subagents.py` `ROLE_PROMPTS`).
+- **What the agent is told.** `instructions.md` and two guides: `docs/agent/reference-discovery.md` (the Jev procedure) and `docs/agent/reference-discovery-fts.md` (short keyword queries, try synonyms) for when no key is set. The search result names the engine used, so the agent can tell which applies.
 
 ## Fallbacks and failure
 
@@ -97,7 +94,7 @@ flowchart LR
 | Direct `jev-rerank` call without a key | Fails |
 | FTS query with only stop words | Error "Query needs a searchable term" |
 
-Everything outside the agent's discovery tool works identically with or without a key.
+Everything outside the discovery command works identically with or without a key.
 
 ## Cost and what the evidence says
 
@@ -106,11 +103,10 @@ Everything outside the agent's discovery tool works identically with or without 
 | Jev price | $0.042 per million input tokens, output free | `docs/reports/typesafe-jev-ldraw-assessment.md` |
 | One `discover search` (500 candidates) | about $0.011 and 8 s | `docs/reports/jev-submodel-discovery-evaluation.md` |
 | A 3,000-candidate retry | about $0.07 and 47 s | same report |
-| Jev fee per paid build | about 2 to 5 cents (2 searches per chat on average), against EUR 1 to 2 for the agent run | the rows above; search counts from `docs/plans/done/loop-perf/analysis-output.md` |
 
 The OpenRouter price of `typesafe/jev-1.13` is not recorded in the repo; check OpenRouter's model page.
 
-The hidden cost is not Jev but the result size. Recorded `discover` results hit the 20,000-character output cap (about 5,000 tokens), and the agent re-sends that result on every later step. At cache-read prices that is several times the Jev fee, and it is the same whether the engine was Jev or FTS (`analysis-output.md`; the multiple is an estimate, not a measurement).
+The hidden cost is not Jev but the result size. Recorded `discover` results hit the 20,000-character output cap (about 5,000 tokens), and an agent carries that result through every later step. That can cost several times the Jev fee, and it is the same whether the engine was Jev or FTS.
 
 Quality evidence is two hand-labelled pilots from 2026-09-24, not blind benchmarks:
 
@@ -128,8 +124,8 @@ Quality evidence is two hand-labelled pilots from 2026-09-24, not blind benchmar
 | `ldraw_tools/resources.py` | `search_models()` FTS5 over model and submodel descriptions |
 | `ldraw_tools/inventory.py`, `buildable.py` | Owned-part search; what-can-I-build ranking |
 | `data/ldraw-info.db` | The descriptions database with the `*_JEV` and `*_FTS` views |
-| `app/web/backend/toolkit.py` | `jev_source()`, `jev_environment()`, guide choice, fixed Jev key names |
-| `app/web/backend/tools.py` | `run_command()` adds the Jev environment to agent tools only |
+| `app/web/backend/toolkit.py` | `jev_source()`, `jev_environment()` |
+| `app/web/backend/tools.py` | `run_command()` adds the Jev environment to a coding agent's scripts and commands only |
 | `app/web/backend/environment_config.py` | The two fixed Jev rows in Settings |
 | `app/web/backend/routers/environment.py` | `jev_source` for Settings |
 | `app/web/backend/routers/editor_palette.py` | Parts palette search |
@@ -139,10 +135,10 @@ Quality evidence is two hand-labelled pilots from 2026-09-24, not blind benchmar
 
 ## Changing it
 
-- **Add a local search box.** Prefer a server route that tokenises the query and requires every word to match, as `collection.browse()` does, or a browser filter for lists already loaded. Do not add Jev to a person-facing search: it costs money per call and needs the key in the server's environment, which today only agent tools receive. That is a security decision; see [security.md](security.md).
+- **Add a local search box.** Prefer a server route that tokenises the query and requires every word to match, as `collection.browse()` does, or a browser filter for lists already loaded. Do not add Jev to a person-facing search: it costs money per call and needs the key in the server's environment, which today only a coding agent's scripts receive. That is a security decision; see [security.md](security.md).
 - **Change which engine the agent uses.** `resolve_engine()` is the single place. Keep the `fallback_reason` text, because the agent's guide tells it to mention it once.
-- **Change how the key is chosen.** Edit `toolkit.jev_source()` and `jev_environment()` together, and keep `tests/test_toolkit.py` passing. The guide choice follows `jev_environment()` automatically.
-- **Change what the guides tell the agent.** Edit both `docs/agent/reference-discovery.md` and `reference-discovery-fts.md`, and run `tests/test_builder_guides.py`.
+- **Change how the key is chosen.** Edit `toolkit.jev_source()` and `jev_environment()` together, and keep `tests/test_toolkit.py` passing.
+- **Change what the guides tell the agent.** Edit both `docs/agent/reference-discovery.md` and `reference-discovery-fts.md`.
 - **Shrink agent search output.** The biggest cost lever is the size of a `discover` result, not the Jev fee. Reduce the fields per hit or the default limit in `discovery.py` and `commands/discover.py`.
 - **Ideas not built yet.** Using FTS over model descriptions to serve "build set X" requests without the agent; a free FTS fallback for the parts palette on purpose-style queries. None of these exist.
 
@@ -154,10 +150,10 @@ Toolkit tests (repo root, they use the bundled index):
 uv run pytest -q tests/test_discovery.py
 ```
 
-Key and prompt tests (inside the container):
+Key tests (inside the container):
 
 ```
-cd /app/web/backend && pytest -q tests/test_toolkit.py tests/test_builder_guides.py tests/test_environment.py \
+cd /app/web/backend && pytest -q tests/test_toolkit.py tests/test_environment.py \
   tests/test_security.py tests/test_collection.py tests/test_inventories.py tests/test_set_detail.py
 ```
 
@@ -165,7 +161,7 @@ cd /app/web/backend && pytest -q tests/test_toolkit.py tests/test_builder_guides
 
 ## Related
 
-- [ai-agent.md](ai-agent.md): the tools and prompt that use discovery.
+- [agents-over-mcp.md](agents-over-mcp.md): `run_script`, where discovery runs.
 - [settings-and-providers.md](settings-and-providers.md): where the Jev rows and keys live.
 - [parts-and-collection.md](parts-and-collection.md): My Parts and the collection.
 - [sets.md](sets.md): the set catalogue.

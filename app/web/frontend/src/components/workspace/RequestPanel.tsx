@@ -6,7 +6,6 @@ import ProposalCard from "./ProposalCard";
 
 const EXAMPLES = ["Build a small house", "Make the roof blue", "Add two more windows"];
 const TWEAKS = ["Make it bigger", "Make it smaller", "Change the main colour"];
-const ASK_AI = "Ask the AI";        // older servers offer it as a reply; the coding agent's prompt replaces it
 const show = (v: unknown) => (typeof v === "object" && v !== null ? JSON.stringify(v) : String(v));
 const summaryOf = (r: DescribeResult) => r.history ? "Went back one step"
   : r.route === "generator" ? `Built ${r.title ?? r.generator} from the generator`
@@ -55,7 +54,7 @@ export default function RequestPanel({ ws }: { ws: Workspace }) {
       );
     }
     if (r.route === "clarify") {
-      const choices = (r.choices ?? []).filter((c) => c !== ASK_AI);
+      const choices = r.choices ?? [];
       return (
         <div className="ws-fp" data-route="clarify">
           <div className="ws-fp-line"><span>{r.question}</span></div>

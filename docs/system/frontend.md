@@ -2,7 +2,7 @@
 
 The frontend is the web page the person uses: a React app that shows the Home menu, My Builds, My Parts, My Sets, Settings and the build workspace. It does no real work itself. It asks the backend (see [backend.md](backend.md)) for data and shows it. The one part that is not React is the 3D canvas, which is a separate static page loaded in an iframe, and the two talk to each other with browser messages.
 
-The app is desktop only. Some code still has small-screen branches (a menu button, a `phone` flag in the workspace); they are leftovers and are not supported or documented.
+Every page works from 360 px wide. Below 820 px the app bar folds into a menu. Below 760 px the workspace turns into a phone layout: the canvas fills the screen, the side panel becomes a sheet at the bottom, and only View and Player modes are offered (no editing tools, no Parts or Piece tab). Screens without a precise pointer get larger buttons.
 
 ## How it works
 
@@ -14,7 +14,7 @@ flowchart LR
     V["Viewer and player pages<br/>/viewer/viewer.html, player.html"]
   end
   B["FastAPI backend<br/>/api, /files, /ldraw"]
-  R -->|fetch JSON, EventSource| B
+  R -->|fetch JSON| B
   F -->|fetch JSON| B
   R <-->|postMessage obd:*| F
   R -->|iframe| V
@@ -30,52 +30,48 @@ flowchart LR
 | Route | Page file (`app/web/frontend/src/pages/`) | What it does |
 |---|---|---|
 | `/` | `Home.tsx` | Menu of five tiles (New build, My Builds, My Parts, My Sets, Settings), each with one live line (build count and latest build, pieces and items to review, sets and how many are built). Shows `FirstRun` hints when there are no parts or builds. |
-| `/new` | `NewBuild.tsx` | No screen. Creates an empty build (`buildsApi.create`) and redirects to `/build/:id`. A prompt passed in router state is handed on to the workspace chat. |
-| `/build/:id` | `BuildPage.tsx` | Renders the workspace (`components/workspace/Workspace.tsx`), keyed by the build id. See [workspace-and-editor.md](workspace-and-editor.md). |
-| `/builds` | `Builds.tsx` | Every build as a card with a name filter, New build and "Import a model file". "Older chats" and "All model files" (`Models.tsx`) fold away below. `/models` redirects here. |
-| `/chat/:id` | `ChatPage.tsx` | The older stand-alone agent chat, for chats that belong to no build. A chat attached to a build is shown in the workspace Chat tab instead. |
-| `/chat/:id/edit`, `/build/:build/edit` | `EditorPage.tsx` | Legacy stand-alone editor: the canvas iframe plus a parts palette. Reached from the chat page's "Edit in 3D" link and from My Builds, All model files, Edit. |
+| `/new` | `NewBuild.tsx` | No screen. Creates an empty build (`buildsApi.create`) and redirects to `/build/:id`. A prompt passed in router state (from "What can I build?") is shown in the Requests tab, ready to copy for a coding agent. |
+| `/build/:id` | `BuildPage.tsx` | Renders the workspace (`components/workspace/Workspace.tsx`), keyed by the build id. `/build/:id/edit` redirects here. See [workspace-and-editor.md](workspace-and-editor.md). |
+| `/builds` | `Builds.tsx` | Every build as a card with a name filter, New build and "Import a model file". "All model files" (`Models.tsx`) folds away below. `/models` redirects here. |
 | `/parts`, `/parts/:id` | `Parts.tsx` | My Parts (collection, sources, review queue). See [parts-and-collection.md](parts-and-collection.md). |
 | `/sets`, `/sets/:id` | `Sets.tsx`, `SetDetail.tsx` | My Sets and one set's page. |
-| `/costs` | `Costs.tsx` | Spend per day and kind from `GET /api/costs`. |
-| `/settings` | `Settings.tsx` | Provider keys, models and roles. See [settings-and-providers.md](settings-and-providers.md). |
+| `/settings` | `Settings.tsx` | Connecting a coding agent, the quick-change model, keys. See [settings-and-providers.md](settings-and-providers.md). |
 | anything else | | Redirects to `/`. |
 
-**The app bar** (`components/AppBar.tsx`) is the slim bar on top of every page, workspace included. The logo and name link Home; links on the right are My Builds, My Parts, My Sets, Costs and Settings. The workspace adds its own second bar under it (`TopBar`).
+**The app bar** (`components/AppBar.tsx`) is the slim bar on top of every page, workspace included. The logo and name link Home; links on the right are My Builds, My Parts, My Sets and Settings. The workspace adds its own second bar under it (`TopBar`).
 
 **Component folders** (`src/components/`):
 
 | Folder or group | Holds |
 |---|---|
-| `workspace/` | The build workspace panels: `Workspace`, `TopBar`, `ToolRail`, `CanvasPane`, `ChatPanel`, `PartsPanel`, `PiecePanel`, `SettingsPanel`, `TemplatePanel`, `BuildingEditor`, `BottomBar`, `Splitter`, `ColourPicker`, `Icon`. |
+| `workspace/` | The build workspace panels: `Workspace`, `TopBar`, `ToolRail`, `CanvasPane`, `RequestPanel`, `ProposalCard`, `PartsPanel`, `PiecePanel`, `SettingsPanel`, `TemplatePanel`, `BuildingEditor`, `BottomBar`, `Splitter`, `ColourPicker`, `Icon`. |
 | `parts/` | My Parts and My Sets building blocks: dialogs for adding sources and sets, collection and source views, review queue, reserved and buildable panels. |
-| `editor/` | `Palette.tsx` and `paletteLogic.ts`, the parts palette of the legacy `EditorPage`. |
-| top level | Chat pieces shared by the chat page and the workspace chat (`Composer`, `MessageList`, `ToolCard`, `TurnStatus`, `StepGroup`, `Worker*`, `Markdown`), settings forms (`AgentForm`, `ProviderSettings`, `ModelPicker`, `EnvironmentSettings`), and general bits (`AppBar`, `Logo`, `KeyBanner`, `FirstRun`, `ViewerModal`, `ViewerStage`, `GeneratorForm`). |
+| top level | Settings forms (`QuickModelSettings`, `EnvironmentSettings`) and general bits (`AppBar`, `Logo`, `KeyBanner`, `FirstRun`, `InfoModal`, `Markdown`, `ModelCard`, `ViewerModal`, `GeneratorForm`). |
 
 ## Talking to the backend
 
-- **`src/api.ts`** is the typed client. `request<T>(url, init)` wraps `fetch`: it sets the JSON header when there is a body, turns a non-2xx answer into an `Error` carrying `status` and the server's `detail`, and parses JSON or text. Grouped objects wrap endpoints: `api` (chats, models, providers, environment, costs), `buildsApi` (builds, generators, describe), `inventoryApi`, `collectionApi`, `setsApi`, `reservationsApi`, `editorApi`, `paletteApi`. The TypeScript types for backend answers live in the same file. Helpers build URLs: `viewerUrl()`, `editorUrl()`, `workspaceBase()` (an id starting with `b-` is a build, anything else a chat) and `downloadGlb()`.
+- **`src/api.ts`** is the typed client. `request<T>(url, init)` wraps `fetch`: it sets the JSON header when there is a body, turns a non-2xx answer into an `Error` carrying `status` and the server's `detail`, and parses JSON or text. Grouped objects wrap endpoints: `api` (model files, quick-change models, provider keys, environment), `buildsApi` (builds, generators), `inventoryApi`, `collectionApi`, `setsApi`, `reservationsApi`, `paletteApi`. The TypeScript types for backend answers live in the same file. Helpers build URLs: `viewerUrl()`, `downloadUrl()` and `downloadGlb()`.
 - **`src/workspace/wsApi.ts`** and **`templateApi.ts`** are small clients for the workspace endpoints (`/api/builds/{id}/workspace`, `draft/*`, `proposals/*`) and for "Make this a template" (`/api/builds/{id}/template/*`). Their types are in `src/workspace/types.ts`.
-- **`src/hooks/useChatStream.ts`** follows a running chat turn. It opens an `EventSource` on `/api/chats/{id}/stream` and keeps the in-flight text, tool calls, approvals and workers. The database stays the source of truth: every "saved" event triggers a reload of the chat. `useMediaQuery.ts` is a small media-query hook.
-- **Polling.** `useWorkspace` refetches the build while snapshots are still rendering (every 1.5 s) and the version geometry checks while they run (every 4 s). The standalone editor page polls every 3 s when not embedded.
+- **`src/hooks/useMediaQuery.ts`** is a small media-query hook; the workspace uses it to pick the phone layout.
+- **Polling.** `useWorkspace` refetches the build while snapshots are still rendering (every 1.5 s) and the version geometry checks while they run (every 4 s), and looks for new proposals every 20 s and when the window gets the focus.
 
 ## State management
 
 There is no state library. State lives in three places:
 
-1. **App context** (`src/context.ts`, provided in `App.tsx`): the chat list, the build list and "older chats", the configured models (`llms`, default main and worker model), the provider label catalogue, and `openViewer()`. Pages read it with `useApp()` and call `refreshBuilds()` / `refreshChats()` / `refreshLlms()` after a change. `App.tsx` also refetches builds on every route change, so a version saved elsewhere shows up in My Builds.
+1. **App context** (`src/context.ts`, provided in `App.tsx`): the build list, the saved models and the one used for quick changes (`llms`, `quickModel`), and `openViewer()`. Pages read it with `useApp()` and call `refreshBuilds()` / `refreshLlms()` after a change. `App.tsx` also refetches builds on every route change, so a version saved elsewhere shows up in My Builds.
 2. **The workspace hook** (`src/workspace/useWorkspace.ts`): one hook that owns everything about the open build (build detail, workspace data, draft, parts check, selected tool and tab, canvas selection, toast, confirm dialog) and every button's action. Components only render it and call it. Details in [workspace-and-editor.md](workspace-and-editor.md).
 3. **Local component state** (`useState`) for everything page-specific.
 
-Browser storage is used only for conveniences and is always wrapped in try/catch: panel sizes (`localStorage` key `obd.ws.layout`, `src/workspace/useLayout.ts`), chat defaults and parts steering (`ChatSettings`, `PartsControl`), the remembered model (`modelChoices.ts`), and the running template job id (`sessionStorage`, `TemplatePanel`).
+Browser storage is used only for conveniences and is always wrapped in try/catch: panel sizes (`localStorage` key `obd.ws.layout`, `src/workspace/useLayout.ts`), whether the first-run hints were dismissed (`obd.firstRun.dismissed`), and the running template job id (`sessionStorage`, `TemplatePanel`).
 
 ## Styling and design system
 
 The look is called "Blueprint with Toy box touches": deep slate background, a faint measurement grid, mono numbers, brick-coloured accents. Plain CSS, no CSS framework.
 
-- `src/styles.css` imports the files in `src/styles/` in order and holds the small rules for the legacy editor palette.
+- `src/styles.css` imports the files in `src/styles/` in order.
 - `src/styles/theme.css` is the design system: CSS variables (colours `--bg --surface --fg --accent --ok --warn --danger`, spacing `--sp-1..7`, radii, type sizes `--fs-*`, brick colours), the base element styles (buttons, inputs, `.banner`, `.badge`, `.label`), and the self-hosted fonts Hanken Grotesk and JetBrains Mono (`app/web/frontend/public/fonts/`, SIL OFL licence). Dark is the default; light ("paper print") follows `prefers-color-scheme`, and either can be forced with `<html data-theme="dark|light">`. `button.primary` is the only filled red button.
-- One file per area: `layout.css` (app bar, page frame), `workspace.css` (the build workspace), `chat.css`, `chat-stage.css`, `parts.css`, `collection.css`, `set-detail.css`, `settings.css`, `providers.css`, `costs.css`, `build.css`, `model-card.css`, `modal.css`, `responsive.css` (the old narrow-screen rules).
+- One file per area: `layout.css` (app bar, page frame), `workspace.css` (the build workspace), `parts.css`, `collection.css`, `set-detail.css`, `settings.css`, `build.css`, `model-card.css`, `modal.css`, `responsive.css` (narrow screens and touch; loaded last).
 - The viewer pages cannot import these files, so `app/web/viewer/tokens.css` holds a copy of the same token block. When you change a token in `theme.css`, change it there too.
 
 ## The canvas and the static viewer pages
@@ -84,7 +80,7 @@ The 3D pages are plain HTML and JavaScript in `app/web/viewer/`, not part of the
 
 | File (`app/web/viewer/`) | Role |
 |---|---|
-| `editor.html`, `editor.js` | The editor canvas. `editor.js` is the glue between three.js, the DOM, the backend editor API and the parent page. Opened with `?space=builds&id=<slug>&embed=1&mode=edit|view|player&theme=dark|light`. With `embed=1` it shows only the canvas. |
+| `editor.html`, `editor.js` | The editor canvas. `editor.js` is the glue between three.js, the DOM, the backend editor API and the parent page. Opened with `?id=<slug>&mode=edit|view|player&theme=dark|light`. It shows only the canvas; the toolbar and panels belong to the workspace. |
 | `editor-core.js` | Editor maths and request building with no DOM or three.js (picking, snapping, nudging, copy and paste, edit batches, predicted results). Loaded by the page and by node tests. |
 | `editor-scene.js` | The three.js scene: one group per part, so an edit touches only the parts it changes. |
 | `editor-player.js` | Loads the WebAssembly step player into the editor's Player mode. |
@@ -92,7 +88,7 @@ The 3D pages are plain HTML and JavaScript in `app/web/viewer/`, not part of the
 | `player.html`, `player.js` | The stand-alone step-by-step player. |
 | `viewer-common.js`, `*.css` | Shared helpers (query parameters, status line) and styles. |
 
-React shows the viewer and player in `ViewerModal` (a pop-up) and `ViewerStage` (beside the old chat page), both an iframe built with `viewerUrl()`.
+React shows the viewer and player in `ViewerModal`, a pop-up with an iframe built with `viewerUrl()`.
 
 ### The `obd:*` message protocol
 
@@ -117,9 +113,9 @@ React to canvas (all sent as `{type: "obd:command", cmd, ...}`):
 | `undo`, `redo`, `delete` | Same as the keyboard action. |
 | `set-tool {tool}`, `set-mode {mode}`, `set-colour {colour}` | Change tool, mode, or the paint colour (recolours the selection when something is selected). |
 | `add-part {part, colour}` | Arm the add tool with a part. |
-| `view-version {url}`, `back-to-draft` | Show a saved version or an AI proposal read-only, or return to the draft. |
+| `view-version {url}`, `back-to-draft` | Show a saved version or a proposal read-only, or return to the draft. |
 | `reload` | Re-read the draft from the server. |
-| `select {ids}` | Select parts by `section:id` and frame them ("Show them" in the chat). |
+| `select {ids}` | Select parts by `section:id` and frame them ("Show them" in the Requests tab). |
 | `focus` | Reset the camera. `step {n}` goes to a player step. |
 
 ## Where the code is
@@ -165,13 +161,12 @@ cd web/frontend && npm install && npm run dev      # http://localhost:5173, hot 
 |---|---|
 | Types and bundle | `cd app/web/frontend && npm run build` |
 | Editor maths (node) | `cd app/web/viewer-deps && npm ci && npm run test:core` |
-| Viewer, editor and canvas in a real browser (Playwright) | `npm test`, `npm run test:editor`, `npm run test:canvas` in `app/web/viewer-deps` (files `test/viewer.browser.mjs`, `editor.browser.mjs`, `canvas.browser.mjs`) |
-| Whole workspace journey | `app/web/viewer-deps/test/workspace.e2e.mjs`, against a throwaway running app; the setup commands are in the file header |
+| Viewer and canvas in a real browser (Playwright) | `npm test`, `npm run test:canvas` in `app/web/viewer-deps` (files `test/viewer.browser.mjs`, `canvas.browser.mjs`) |
 
 ## Related
 
 - [workspace-and-editor.md](workspace-and-editor.md): what the workspace components do and how the editor works.
-- [request-lifecycle.md](request-lifecycle.md): what the backend does with a chat message.
+- [request-lifecycle.md](request-lifecycle.md): what the backend does with a typed request.
 - [settings-and-providers.md](settings-and-providers.md), [parts-and-collection.md](parts-and-collection.md): the Settings and My Parts pages.
 - [operations.md](operations.md): Docker, dev mode and CI.
 - `docs/plans/done/build-workspace/CONTRACT.md`: the original message contract.

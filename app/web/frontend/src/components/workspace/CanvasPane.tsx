@@ -22,7 +22,7 @@ function useTheme(): "dark" | "light" {
   return theme;
 }
 
-/** The canvas iframe (viewer/editor.html in embed mode) plus the workspace's overlays on top of it. */
+/** The canvas iframe (viewer/editor.html) plus the workspace's overlays on top of it. */
 export default function CanvasPane({ ws }: { ws: Workspace }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const theme = useTheme();
@@ -30,7 +30,7 @@ export default function CanvasPane({ ws }: { ws: Workspace }) {
   const colours = useColours();
   const { id, registerCanvas, onCanvasEvent } = ws;
   const loaded = !!ws.draft;
-  const src = useMemo(() => `/viewer/editor.html?space=builds&id=${encodeURIComponent(id)}&embed=1&mode=${initialMode.current}&theme=${theme}`, [id, theme]);
+  const src = useMemo(() => `/viewer/editor.html?id=${encodeURIComponent(id)}&mode=${initialMode.current}&theme=${theme}`, [id, theme]);
 
   // messages in: only from our own frame
   useEffect(() => {

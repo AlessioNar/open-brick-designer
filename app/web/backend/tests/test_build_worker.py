@@ -3,12 +3,9 @@ import asyncio
 import os
 
 import pytest
-from fastapi.testclient import TestClient
 
 import build_worker
 import settings
-from main import app
-from store import get_store
 
 DEBUG = {"LDRAW_NOVA_WORKER_DEBUG": "1"}
 
@@ -107,30 +104,3 @@ def test_worker_runs_as_the_agent_user_without_server_secrets(monkeypatch):
             await worker.close()
     reply = asyncio.run(go())
     assert reply["user"] != 0 and "OPENAI_API_KEY" not in reply["env"]
-
-
-@pytest.fixture
-def client():
-    with TestClient(app) as c:
-        yield c
-
-
-def test_build_route_builds_then_serves_a_cache_hit(client):
-    chat = get_store().create_chat()["id"]
-    body = {"vehicle": "grand-tourer", "name": "car", "geometry": False, "glb": False}
-    first = client.post(f"/api/chats/{chat}/build", json=body)
-    assert first.status_code == 200, first.text
-    first = first.json()
-    assert first["ok"] and not first["cached"] and first["paths"]["mpd"] == "car.mpd"
-    mpd = get_store().work_dir(chat) / "car.mpd"
-    assert mpd.read_text().startswith("0 ")
-    second = client.post(f"/api/chats/{chat}/build", json=body).json()
-    assert second["cached"] and second["key"] == first["key"] and second["seconds"] < 1
-
-
-def test_build_route_validates_input(client):
-    chat = get_store().create_chat()["id"]
-    assert client.post(f"/api/chats/{chat}/build", json={}).status_code == 422
-    assert client.post(f"/api/chats/{chat}/build", json={"vehicle": "x", "name": "../x"}).status_code == 422
-    assert client.post(f"/api/chats/{chat}/build", json={"vehicle": "x", "renders": ["bad"]}).status_code == 422
-    assert client.post("/api/chats/nochat/build", json={"vehicle": "x"}).status_code == 404

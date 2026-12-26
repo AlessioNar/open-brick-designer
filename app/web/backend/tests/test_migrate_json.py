@@ -172,7 +172,6 @@ def test_what_was_imported_reads_like_the_files(database, corpus):
                     "updated_at": 1790000450.25, "build_id": "house", "options": {"permissions": "full"}}
     assert [m["id"] for m in store.messages(C1)] == [1, 2, 3, 4] and store.messages(C1)[0]["content"] == "A house with café windows"
     assert store.add_message(C1, {"role": "user", "content": "next"}) == 5                   # the counter continues
-    assert [w["id"] for w in store.worker_messages(C1, "abcd1234")] == [1, 2]
     [ref] = store.models(C1)
     assert ref["model"] == "../../generated/house-v1.mpd" and store.resolve(C1, ref["model"]) == settings.GENERATED_DIR / "house-v1.mpd"
     assert builds.read(store, "house") == {"id": "b-house", "title": "House", "created_at": 1790000000.5, "updated_at": 1790000500.25,

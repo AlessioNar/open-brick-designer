@@ -29,9 +29,9 @@ Dev mode details (`app/docker-compose.dev.yml`):
 
 - **Server log**: `docker logs -f ldraw-nova-app`. Python logging goes to stdout, at INFO level. There are no log files.
 - **Startup line**: "Sandbox isolation: on (...)", or a WARNING if it is off.
-- **Agent transcripts**: `/data/chats/<id>/messages.jsonl`, and the workers in `workers/<id>.jsonl`. Cost per step is the `_usage` field.
-- **Agent files**: `/data/output/<chat-id>/`, including `NOTES.md` and the scripts in `generators/`.
-- **Understanding-call cost and every other model call**: the `usage_event` table (`GET /api/costs`), see [database.md](database.md).
+- **Quick changes of a build**: its history, `chat` and `message` in the database (`/data/chats/<id>/messages.jsonl` in files mode).
+- **Files a coding agent made**: `/data/builds/<slug>/output/`; its scripts are kept in `generators/`.
+- **Cost of the quick-change model**: the `usage_event` table and the `cost_daily` view, see [database.md](database.md).
 - **Database**: `docker logs ldraw-nova-db`; a shell with `docker compose exec db psql -U obd_admin obd`.
 - **Shell in**: `docker compose exec ldraw-nova-app bash`.
 
@@ -51,7 +51,8 @@ Every suite, how to run it and what CI checks is on [Testing and CI](testing-and
 | Change the port | `LDRAW_NOVA_WEB_PORT` (default 8765) |
 | Add a reference model | `python3 tools/models_pack.py add path/to/12345-1.mpd`, then `git add models-packed`, then rebuild |
 | Export all models | My Builds → "Download all (.zip)", or `docker cp ldraw-nova-app:/data/generated ./out` |
-| Turn Jev on or off | Settings → Advanced → Environment: set or clear `TYPESAFE_API_KEY` / `JEV_OPENROUTER_API_KEY`. Remember that `OPENROUTER_API_KEY` also turns it on. |
-| Tune the agent | Environment variables in `app/web/backend/settings.py`: `LDRAW_NOVA_MAX_STEPS` (80), `LDRAW_NOVA_CACHE_TTL` (1h), `LDRAW_NOVA_MAX_WORKERS` (3), `LDRAW_NOVA_EUR_PER_USD` (0.92) |
+| Turn Jev on or off | Settings → Advanced: set or clear `TYPESAFE_API_KEY` / `JEV_OPENROUTER_API_KEY`. Remember that `OPENROUTER_API_KEY` also turns it on. |
+| Let a coding agent in | Set `LDRAW_NOVA_MCP_TOKEN` in `app/.env`, then `docker compose up -d`; see [agents-over-mcp.md](agents-over-mcp.md) |
+| Change the euro rate for costs | `LDRAW_NOVA_EUR_PER_USD` (0.92) |
 | Tune the build worker | `LDRAW_NOVA_WORKER_TIMEOUT` (300 s), `LDRAW_NOVA_WORKER_QUEUE` (4), `LDRAW_NOVA_RENDER_POOL` (2) |
 | Run the toolkit by hand | `docker compose exec ldraw-nova-app bash`, then `cd /opt/ldraw-nova && ./ldraw-agent --help` |

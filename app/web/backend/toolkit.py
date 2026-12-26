@@ -8,21 +8,6 @@ import sandbox
 import environment_config
 
 
-# Mandatory, category-independent foundations. Supply these in full before the
-# first model call; partial tool reads were skipping design and review rules.
-# Subject-specific guides and the CLI reference remain available through tools.
-BUILDER_GUIDES = (
-    "docs/agent/ldraw-reference.md",
-    "docs/agent/geometry.md",
-    "docs/agent/visual-design.md",
-    "docs/agent/reference-discovery.md",
-    "docs/agent/validation.md",
-)
-
-
-# Without a Jev key the Jev procedure is dead weight in every prompt.
-KEYWORD_GUIDE = {"docs/agent/reference-discovery.md": "docs/agent/reference-discovery-fts.md"}
-
 # OpenRouter serves TypeSafe's System One API, so jev-rerank's SDK only needs a new base URL and model id.
 OPENROUTER_JEV = {"TYPESAFE_BASE_URL": "https://openrouter.ai/api", "TYPESAFE_DEFAULT_MODEL": "typesafe/jev-1.13"}
 
@@ -97,30 +82,3 @@ def environment() -> dict[str, str]:
         "LDRAW_NOVA_TEMPLATES_DIR": str(settings.TEMPLATES_DIR),       # the person's templates, read by every toolkit process
         **collection_store.cli_environment(),
     }
-
-
-def instructions() -> str:
-    return (root() / "instructions.md").read_text()
-
-
-def guide_paths() -> list[str]:
-    # Chosen by the configured key alone, so it is stable within a chat and
-    # changes only when the owner adds or removes the key.
-    keyword_only = not jev_environment()
-    return [KEYWORD_GUIDE.get(path, path) if keyword_only else path for path in BUILDER_GUIDES]
-
-
-def guide_index() -> str:
-    """The foundation guides as a list (path and title), for the lean prompt that does not inline them."""
-    source = root()
-    lines = []
-    for path in guide_paths():
-        title = next((l.lstrip("# ").strip() for l in (source / path).read_text().splitlines() if l.startswith("#")), path)
-        lines.append(f"- {path}: {title}")
-    return "\n".join(lines)
-
-
-def builder_guides() -> str:
-    source = root()
-    paths = guide_paths()
-    return "\n\n".join(f"--- {path} (complete) ---\n{(source / path).read_text()}" for path in paths)

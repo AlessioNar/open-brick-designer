@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 
-import llm_config
 import sandbox
 import settings
 
@@ -13,9 +12,11 @@ needs_agent_user = pytest.mark.skipif(sandbox._agent_account() is None, reason="
 
 @needs_agent_user
 def test_runs_as_agent_without_access_to_keys(tmp_path: Path):
-    llm_config.create({"litellm_params": {"model": "openai/gpt-6-luna", "api_key": "sk-top-secret"}})
+    settings.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    (settings.CONFIG_DIR / "secret.json").write_text("sk-top-secret")
+    (settings.CONFIG_DIR / "secret.json").chmod(0o600)
     result = asyncio.run(sandbox.run(
-        ["bash", "-c", f"id -un; env; cat {settings.CONFIG_DIR / 'models.json'}"], tmp_path / "ws", timeout=20))
+        ["bash", "-c", f"id -un; env; cat {settings.CONFIG_DIR / 'secret.json'}"], tmp_path / "ws", timeout=20))
     assert result.stdout.splitlines()[0] == "agent"
     assert "Permission denied" in result.stderr
     assert "sk-top-secret" not in result.stdout + result.stderr

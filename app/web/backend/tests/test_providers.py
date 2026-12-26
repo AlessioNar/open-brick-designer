@@ -1,5 +1,4 @@
-"""The provider registry: lookup, gateway resolution, and parity with the
-prefix checks it replaced."""
+"""The provider registry: lookup and gateway resolution."""
 import pytest
 
 import providers
@@ -29,26 +28,3 @@ def test_longest_prefix_wins():
 
 def test_unknown_provider_falls_back():
     assert providers.of("someprovider/model") is providers.UNKNOWN
-    assert providers.label("someprovider/model") == "someprovider"
-
-
-def test_effort_styles():
-    assert providers.of("anthropic/x").effort == "anthropic"
-    assert providers.of("openrouter/x/y").effort == "openrouter"
-    assert providers.of("gemini/x").effort == "reasoning_effort"
-    assert providers.of("mistral/x").effort == "mistral"
-
-
-def test_only_openrouter_streams_reasoning_details():
-    assert [p.prefix for p in providers.REGISTRY if p.reasoning_details] == ["openrouter/"]
-
-
-def test_inner_strips_one_gateway():
-    assert providers.inner("openrouter/anthropic/claude-opus-5") == "anthropic/claude-opus-5"
-    assert providers.inner("anthropic/claude-opus-5") == "anthropic/claude-opus-5"
-
-
-def test_catalogue_has_one_row_per_provider():
-    names = [row["provider"] for row in providers.catalogue()]
-    assert len(names) == len(set(names))
-    assert {"anthropic", "openrouter", "openai", "vertex_ai"} <= set(names)

@@ -83,14 +83,14 @@ def test_read_edit_conflict_and_propose(client, token):
     assert failed and str(done["revision"]) in text and "read_build" in text
 
     chats = [c["id"] for c in get_store().list_chats()]
-    failed, offer = call(client, "propose_model", build_id=slug, mpd=TINY, name="offer")
+    failed, offer = call(client, "propose_model", build_id=slug, mpd=TINY)
     assert not failed, offer
     stored = workspace.list_proposals(get_store(), slug)
     assert [p["id"] for p in stored] == [offer["proposal"]] and stored[0]["chat_id"] is None
     assert len(builds.versions(slug)) == 1 and [c["id"] for c in get_store().list_chats()] == chats      # no version, no chat
     assert call(client, "read_build", build_id=slug)[1]["revision"] == done["revision"]                  # the draft is untouched
     assert not list((get_store().work_dir(get_store().build_key(slug))).glob("mcp-*.mpd"))
-    failed, text = call(client, "propose_model", build_id=slug, mpd="0 nothing", name="empty")
+    failed, text = call(client, "propose_model", build_id=slug, mpd="0 nothing")
     assert failed and "brick" in text
 
 
@@ -121,7 +121,7 @@ def test_script_check_render_and_propose_by_path(client, token):
     images = content(client, "render_model", build_id=slug, path="output/model.mpd", views=["home", "top"])
     assert [(i["type"], i["mimeType"]) for i in images] == [("image", "image/png")] * 2
     assert all(base64.b64decode(i["data"]).startswith(b"\x89PNG") for i in images)
-    failed, offer = call(client, "propose_model", build_id=slug, name="scripted", path="output/model.mpd")
+    failed, offer = call(client, "propose_model", build_id=slug, path="output/model.mpd")
     assert not failed and proposals(slug) == [offer["proposal"]] and not builds.versions(slug)
     assert not leftovers(slug)
 
@@ -143,15 +143,15 @@ def test_generator_result_is_a_proposal(client, token):
 @pytest.mark.parametrize("path", ["../../secret.mpd", "/config/models.mpd", "/opt/ldraw-nova/examples/bridge.mpd", "output/none.mpd"])
 def test_models_outside_the_build_folder_are_refused(client, token, path):
     slug = call(client, "create_build", title="Paths")[1]["id"]
-    for tool, more in (("check_model", {}), ("render_model", {}), ("propose_model", {"name": "x"})):
+    for tool, more in (("check_model", {}), ("render_model", {}), ("propose_model", {})):
         assert call(client, tool, build_id=slug, path=path, **more)[0], (tool, path)
     assert not proposals(slug)
 
 
 def test_bad_arguments(client, token):
     slug = call(client, "create_build", title="Arguments")[1]["id"]
-    assert call(client, "propose_model", build_id=slug, name="x")[0]
-    assert call(client, "propose_model", build_id=slug, name="x", path="output/a.mpd", mpd=TINY)[0]
+    assert call(client, "propose_model", build_id=slug)[0]
+    assert call(client, "propose_model", build_id=slug, path="output/a.mpd", mpd=TINY)[0]
     assert call(client, "render_model", build_id=slug, path="output/a.mpd", views=["--help"])[0]
     assert call(client, "create_build", title="  ")[0]
     assert call(client, "run_script", build_id="no-such-build", code="print(1)")[0]
@@ -203,8 +203,8 @@ def test_a_slow_call_goes_on_and_is_picked_up_once(client, token, monkeypatch):
 
     async def slow(*_args, **_kwargs):
         await asyncio.sleep(0.6)
-        return tools.ToolResult("[exit code 0]\ndone")
-    monkeypatch.setattr(tools, "t_run_python", slow)
+        return "[exit code 0]\ndone"
+    monkeypatch.setattr(tools, "run_python", slow)
     note = content(client, "run_script", build_id=slug, code="")[0]["text"]
     job = re.search(r'job "(\w+)"', note).group(1)
     for _ in range(20):

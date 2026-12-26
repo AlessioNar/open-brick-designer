@@ -479,14 +479,6 @@ var EditorCore = (function () {
   const editsBody = (edits, baseRevision) => ({ edits, base_revision: baseRevision });
 
   // Short text for the status line from a (possibly failed) response.
-  function describeParts(parts) {
-    if (!parts || !parts.rows) return '';
-    const used = parts.rows.reduce((n, r) => n + r.used, 0);
-    const text = `${used} part${used === 1 ? '' : 's'} used`;
-    return parts.short && parts.short.length ? `${text}, ${parts.short.length} beyond what you own` : text;
-  }
-
-
   // ---- the scene: colours, transforms and what changed -------------------------------
 
   // The colour each placement is drawn in (LDraw's 16 = the parent's colour, 24 = its edge colour), as ldbi works it
@@ -879,7 +871,7 @@ var EditorCore = (function () {
 
   return { AXES, invert, mulVec, rotationMatrix, sceneToLdraw, ldrawToScene, directionToLdraw, parsePlacements, parseSections, flatten, widenSelection, describeSelection, entryIds,
            rayBox, pick, pickAll, pickHits, nextHit, deleteTargets, nextSelection, axisParameter, planeAngle, snapMove, snapRotate, fitDistance, snapStep, framingFill, moveEdits, rotateEdits,
-           deleteEdits, nudgeEdits, worldBounds, surfaceMove, groundAxes, turnOf, copyParts, pasteEdits, centroid, editsBody, describeParts,
+           deleteEdits, nudgeEdits, worldBounds, surfaceMove, groundAxes, turnOf, copyParts, pasteEdits, centroid, editsBody,
            TOOLS, MODES, COMMANDS, effectiveColours, sceneMatrix, diffLeaves, leafRefs, predictEdits, boxSelect, mergeSelection,
            subtreeBox, nextEntryId, placementFor, addEdits, optimisticAdd, applyDelta, tweenNodes, plainFields, recolourEdits, parseCommand, trustedMessage, pieceInfo, keysForIds, matMul };
 })();

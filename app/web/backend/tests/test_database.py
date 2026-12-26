@@ -1,4 +1,4 @@
-"""The application database: Alembic, the request log, the cost history and the costs API, on a real PostgreSQL.
+"""The application database: Alembic, the request log and the cost history, on a real PostgreSQL.
 
 They skip when LDRAW_NOVA_TEST_DATABASE_URL is unset (see conftest.py). No live provider calls: acompletion is scripted.
 """
@@ -15,19 +15,14 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, select, text
 
-import agent
-import agent_loop
 import fast_path
 import generator_bridge
-import llm_config
 import request_log
-import run_state
 import understand
 import usage_log
 from db import migrate
 from db.models import AppSetting, RequestLog, UsageEvent, metadata
 from main import app
-from test_agent import chunk, scripted
 from test_fast_path import HAIKU, HOUSE, REGISTRY, reply
 
 REFERENCE_SQL = next((p for p in (Path(__file__).resolve().parents[i] / "docs/plans/active/postgres/sql/0001_init.sql" for i in (3, 4))
@@ -240,7 +235,6 @@ def test_a_failing_database_never_breaks_the_caller(database, monkeypatch):
 @pytest.fixture
 def registry(monkeypatch):
     generator_bridge.set_registry(REGISTRY)
-    monkeypatch.setattr(fast_path, "history_stats", lambda force=False: None)
     yield
     generator_bridge.set_registry(None)
 
@@ -254,24 +248,20 @@ def provider(monkeypatch):
         return reply({"intent": "new_model", "subject": {"family": "truck", "kind": "pickup"}, "colours": {"body": "Green"}})
     monkeypatch.setattr(litellm, "acompletion", acompletion)
 
-    async def params(llm_id=None):
-        return HAIKU
-    monkeypatch.setattr(understand, "model_params", params)
+    monkeypatch.setattr(understand, "model_params", lambda: HAIKU)
     monkeypatch.setenv("LDRAW_NOVA_EUR_PER_USD", "1")
     return calls
 
 
-def test_describe_and_estimate_write_the_request_log(database, registry, provider):
+def test_describe_writes_the_request_log(database, registry, provider):
     free = asyncio.run(fast_path.describe("make the roof blue", current=HOUSE))
     assert free["route"] == "edit" and free["understood_by"] == "rules"
-    guess = fast_path.rules_guess("Build a small red car with four black wheels")
     with database.session_scope() as session:
         rows = session.scalars(select(RequestLog).order_by(RequestLog.id)).all()
-        assert [r.surface for r in rows] == ["describe", "estimate"]
-        edit, estimate = rows
+        assert [r.surface for r in rows] == ["describe"]
+        edit = rows[0]
         assert (edit.route, edit.decided_by, edit.generator, edit.build_kind, edit.usage_event_id) == ("edit", "rules", "house", "generator", None)
         assert edit.latency_ms is not None and edit.fields["n_edits"] == len(free["changes"]) and edit.text_len == len("make the roof blue")
-        assert (estimate.route, estimate.decided_by) == (guess["route"], "rules") and estimate.fields["confidence"] == guess["confidence"]
         assert session.scalar(select(UsageEvent.id)) is None                      # no model call, no cost event
 
 
@@ -295,7 +285,8 @@ def test_deleting_the_chat_keeps_its_spend(database, store):
     chat = store.create_chat()
     usage_log.record("agent", {"prompt": 1, "completion": 1, "cost_usd": 1.0}, "m", chat_id=chat["id"])
     store.delete_chat(chat["id"])
-    assert usage_log.costs()["totals"]["cost_usd"] == 1.0
+    with database.session_scope() as session:
+        assert session.scalar(select(UsageEvent.cost_usd)) == 1
 
 
 def test_understanding_call_cost_is_recorded_and_linked_to_the_request_log(database, registry, provider):
@@ -311,47 +302,7 @@ def test_understanding_call_cost_is_recorded_and_linked_to_the_request_log(datab
     assert asyncio.run(understand.understand("hello there", params=HAIKU, use_rules=False)).usage_event_id
 
 
-def test_planner_steps_are_recorded_as_agent_events_with_their_message_id(database, monkeypatch, store):
-    entry = llm_config.create({"model_name": "opus", "litellm_params": {"model": "anthropic/claude-opus-5-5", "api_key": "k"},
-                               "capabilities": {"tools": True, "vision": True}})
-    fake, calls = scripted([[chunk(content="done")]])
-    monkeypatch.setattr(litellm, "acompletion", fake)
-    monkeypatch.setattr(agent_loop, "usage_record", lambda response: {"prompt": 1000, "completion": 100, "cache_read": 0, "cache_write": 0})
-    monkeypatch.setenv("LDRAW_NOVA_EUR_PER_USD", "1")
-    chat = store.create_chat()
-
-    async def run():
-        await agent.start_turn(store, chat["id"], "hello", entry["id"], {"permissions": "full"})
-        await run_state._runs[chat["id"]].task
-    asyncio.run(run())
-    messages = store.messages(chat["id"])
-    reply_message = next(m for m in messages if m.get("_usage"))
-    with database.session_scope() as session:
-        event = session.scalars(select(UsageEvent)).one()
-    assert (event.kind, event.chat_id, event.message_id) == ("agent", chat["id"], reply_message["id"])
-    assert float(event.cost_usd) == pytest.approx(reply_message["_usage"]["cost_usd"], abs=1e-6)
-    # the per-chat view in the messages is unchanged
-    assert usage_log.costs()["totals"]["cost_usd"] == pytest.approx(reply_message["_usage"]["cost_usd"], abs=1e-6)
-
-
-def test_worker_steps_are_recorded_as_worker_events(database, monkeypatch, tmp_path):
-    entry = llm_config.create({"model_name": "haiku", "litellm_params": {"model": "anthropic/claude-haiku-5-5", "api_key": "k"},
-                               "capabilities": {"tools": False, "vision": False}})
-    fake, _calls = scripted([[chunk(content="all done")]])
-    monkeypatch.setattr(litellm, "acompletion", fake)
-    monkeypatch.setattr(agent_loop, "usage_record", lambda response: {"prompt": 10, "completion": 5, "cache_read": 0, "cache_write": 0})
-    sink = agent_loop.FileSink(tmp_path / "w1.jsonl")
-    ended = asyncio.run(agent_loop.run_steps(
-        entry=entry, params={"model": "anthropic/claude-haiku-5-5"}, sink=sink, tools=None, max_steps=3,
-        build_messages=lambda stored: [{"role": "user", "content": "go"}], run_tool=None, ref=lambda p: str(p),
-        usage_context={"kind": "worker", "chat_id": "c9", "worker_id": "w1"}))
-    assert ended == "done"
-    with database.session_scope() as session:
-        event = session.scalars(select(UsageEvent)).one()
-    assert (event.kind, event.chat_id, event.worker_id, event.message_id) == ("worker", "c9", "w1", None)
-
-
-# ---------------------------------------------------------------- GET /api/costs
+# ---------------------------------------------------------------- endpoints
 
 @pytest.fixture
 def client():
@@ -359,32 +310,9 @@ def client():
         yield c
 
 
-def test_costs_api_groups_by_day_and_kind_with_inclusive_dates(database, client, monkeypatch):
-    monkeypatch.setenv("LDRAW_NOVA_EUR_PER_USD", "0.5")
-
-    def at(day, hour=12):
-        return dt.datetime(2026, 10, day, hour, tzinfo=dt.timezone.utc)
-    with database.session_scope() as session:
-        session.add_all([
-            UsageEvent(ts=at(1), kind="agent", cost_usd=Decimal("1.5")), UsageEvent(ts=at(1, 23), kind="agent", cost_usd=Decimal("0.5")),
-            UsageEvent(ts=at(1), kind="understand", cost_usd=Decimal("0.01")), UsageEvent(ts=at(2), kind="worker", cost_usd=None),
-            UsageEvent(ts=at(3), kind="agent", cost_usd=Decimal("2"))])
-    everything = client.get("/api/costs").json()
-    assert [(d["day"], d["kind"], d["calls"], d["cost_usd"], d["cost_eur"], d["unpriced_calls"]) for d in everything["days"]] == [
-        ("2026-10-01", "agent", 2, 2.0, 1.0, 0), ("2026-10-01", "understand", 1, 0.01, 0.005, 0),
-        ("2026-10-02", "worker", 1, 0.0, 0.0, 1), ("2026-10-03", "agent", 1, 2.0, 1.0, 0)]
-    assert everything["totals"] == {"calls": 5, "cost_usd": 4.01, "cost_eur": 2.005, "unpriced_calls": 1}
-    window = client.get("/api/costs", params={"from": "2026-10-02", "to": "2026-10-02"}).json()
-    assert [d["day"] for d in window["days"]] == ["2026-10-02"] and window["from"] == "2026-10-02"
-    assert [d["day"] for d in client.get("/api/costs", params={"from": "2026-10-03"}).json()["days"]] == ["2026-10-03"]
-    assert client.get("/api/costs", params={"from": "yesterday"}).status_code == 422
-    assert client.get("/api/costs", params={"from": "2026-10-05", "to": "2026-10-01"}).status_code == 422
-
-
-def test_costs_api_is_503_without_a_database(client):
+def test_the_app_answers_without_a_database(client):
     import db
     db.reset()
-    assert client.get("/api/costs").status_code == 503
     assert client.get("/api/environment").json()["database"]["state"] == "off"
 
 

@@ -121,12 +121,6 @@ test("deleteEdits and the request body", () => {
   assert.deepEqual(C.editsBody([1], 7), { edits: [1], base_revision: 7 });
 });
 
-test("describeParts", () => {
-  assert.equal(C.describeParts({ rows: [{ used: 2 }, { used: 1 }], short: [] }), "3 parts used");
-  assert.equal(C.describeParts({ rows: [{ used: 1 }], short: [{}] }), "1 part used, 1 beyond what you own");
-  assert.equal(C.describeParts(null), "");
-});
-
 test("fitDistance frames a sphere to the requested fraction and snapStep reports the grid", () => {
   const d = C.fitDistance(100, 45, 2, 0.33);
   assert.ok(Math.abs(100 / Math.sin(Math.PI / 8) / 0.33 - d) < 1e-9);

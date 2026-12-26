@@ -1,11 +1,10 @@
-"""The fast-path decision engine with a mocked provider: routes, clamping, edits, the AI estimate, Settings, speed.
+"""The fast-path decision engine with a mocked provider: routes, clamping, edits, Settings.
 
 No live calls: litellm.acompletion is scripted and the generator registry comes from tests/generators_registry.json
 (a dump of the real registry, so parameter schemas are the generators' own).
 """
 import asyncio
 import json
-import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,11 +15,10 @@ from fastapi.testclient import TestClient
 
 import fast_path
 import generator_bridge
-import llm_config
+import settings
 import understand
 import understand_eval
 from main import app
-from store import ChatStore
 
 REGISTRY = json.loads((Path(__file__).with_name("generators_registry.json")).read_text(encoding="utf-8"))
 ENTRIES = {e["id"]: e for e in REGISTRY["entries"]}
@@ -28,7 +26,6 @@ GOLDEN = understand_eval.load_golden()
 HAIKU = {"model": "anthropic/claude-haiku-5-5", "api_key": "test-not-a-key"}
 HOUSE = {"generator": "house", "params": ENTRIES["house"]["defaults"]}
 CAR = {"generator": "grand-tourer", "params": {**ENTRIES["grand-tourer"]["defaults"]}}
-REAL_HISTORY = fast_path.history_stats
 ROUTES = {"generator", "edit", "needs_ai", "clarify"}
 
 
@@ -42,7 +39,6 @@ def reply(spec, **usage):
 @pytest.fixture(autouse=True)
 def registry(monkeypatch):
     generator_bridge.set_registry(REGISTRY)
-    monkeypatch.setattr(fast_path, "history_stats", lambda force=False: None)
     yield
     generator_bridge.set_registry(None)
 
@@ -61,9 +57,7 @@ def provider(monkeypatch):
     script = Script()
     monkeypatch.setattr(litellm, "acompletion", script)
 
-    async def params(llm_id=None):
-        return HAIKU
-    monkeypatch.setattr(understand, "model_params", params)
+    monkeypatch.setattr(understand, "model_params", lambda: HAIKU)
     return script
 
 
@@ -92,7 +86,7 @@ def test_home_presets_route_without_any_call(provider):
     valid(cottage)
     assert describe("Build a spiral staircase around a tall stone tower")["route"] == "needs_ai"
     crane = describe("Design a harbour crane with a long boom and a cargo dock")
-    assert crane["route"] == "needs_ai" and crane["estimate"]["eur_high"] > crane["estimate"]["eur_low"] and crane["reason"]
+    assert crane["route"] == "needs_ai" and crane["reason"]
     assert provider.calls == []
 
 
@@ -138,7 +132,7 @@ def test_every_golden_prompt_gets_a_valid_decision(provider):
         if decision["route"] in ("generator", "edit"):
             valid(decision)
         if decision["route"] == "needs_ai":
-            assert decision["spec"] and decision["reason"] and set(decision["estimate"]) >= {"eur_low", "eur_high", "minutes_low", "minutes_high"}
+            assert decision["spec"] and decision["reason"]
         if decision["route"] == "clarify":
             assert decision["question"]
     assert seen == ROUTES
@@ -230,152 +224,43 @@ def test_edit_replace_model_switches_generator_and_keeps_colours(provider):
     assert decision["route"] == "generator" and decision["generator"] == "tipper-truck" and decision["params"]["body"] == "red"
 
 
-# ------------------------------------------------------------------ needs_ai estimate from history
-
-def test_ai_estimate_default_without_history():
-    assert fast_path.ai_estimate() == {**fast_path.DEFAULT_ESTIMATE, "basis": "default"}
-
-
-def test_summarise_uses_quartiles_and_needs_three_chats():
-    assert fast_path.summarise([1.0, 2.0], [10, 20]) is None
-    stats = fast_path.summarise([1.0, 1.5, 2.0, 3.0, 9.0], [10, 15, 20, 30, 90])
-    assert (stats["eur_low"], stats["eur_median"], stats["eur_high"]) == (1.5, 2.0, 3.0)
-    assert (stats["minutes_low"], stats["minutes_median"], stats["minutes_high"]) == (15, 20, 30)
-
-
-def test_estimate_reads_finished_chats_from_the_store(tmp_path, monkeypatch):
-    store = ChatStore(tmp_path / "chats", tmp_path / "out")
-    monkeypatch.setattr(fast_path, "get_store", lambda: store)
-    monkeypatch.setattr(fast_path, "history_stats", REAL_HISTORY)
-    for minutes, cost in ((10, 0.5), (20, 1.0), (30, 1.5), (40, 3.0)):
-        chat = store.create_chat()
-        start = 1000.0
-        store.add_message(chat["id"], {"role": "user", "content": "build", "created_at": start})
-        store.add_message(chat["id"], {"role": "assistant", "content": "done", "created_at": start + minutes * 60,
-                                       "_usage": {"prompt": 1, "completion": 1, "cache_read": 0, "cache_write": 0, "cost_usd": cost}})
-    store.create_chat()                                                       # an empty chat counts for nothing
-    stats = fast_path.history_stats(force=True)
-    assert stats["chats"] == 4 and stats["minutes_median"] == 25 and stats["eur_low"] < stats["eur_median"] < stats["eur_high"]
-    estimate = fast_path.ai_estimate()
-    assert estimate["basis"].startswith("quartiles of 4") and estimate["minutes_high"] > estimate["minutes_low"]
-    fast_path._history.update(at=-1e9, stats=None)
-
-
-# ------------------------------------------------------------------ Settings role
+# ------------------------------------------------------------------ Settings: which model reads a quick change
 
 @pytest.fixture
 def client():
-    llm_config.set_understanding_default(None)
+    (settings.CONFIG_DIR / "models.json").unlink(missing_ok=True)
     with TestClient(app) as c:
         yield c
-    llm_config.set_understanding_default(None)
+    (settings.CONFIG_DIR / "models.json").unlink(missing_ok=True)
 
 
-def make(name, model, tools=True):
-    return llm_config.create({"model_name": name, "litellm_params": {"model": model, "api_key": "sk-x"}, "capabilities": {"tools": tools, "vision": False}})
+def test_the_model_for_quick_changes(client, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "not-a-key")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert understand.model_params() is None and client.get("/api/llm-models").json() == {"models": [], "current_id": None}
+
+    def make(model, env):
+        made = client.post("/api/llm-models", json={"model": model, "api_key": f"os.environ/{env}"})
+        assert made.status_code == 200, made.text
+        return made.json()["id"]
+    gpt = make("openai/gpt-6-luna", "OPENAI_API_KEY")
+    assert client.get("/api/llm-models").json()["current_id"] == gpt
+    assert understand.model_params() == {"model": "openai/responses/gpt-6-luna", "api_key": "not-a-key"}
+    haiku = make("anthropic/claude-haiku-5-5", "ANTHROPIC_API_KEY")
+    assert client.get("/api/llm-models").json()["current_id"] == haiku              # the cheap one before the first one
+    assert understand.model_params() is None                                       # its key is not set: rules only
+    assert client.put("/api/llm-models/current", json={"id": gpt}).json() == {"current_id": gpt}
+    assert client.get("/api/llm-models").json()["current_id"] == gpt
+    assert client.put("/api/llm-models/current", json={"id": "nope"}).status_code == 400
+    assert client.post("/api/llm-models", json={"model": "openai/gpt-6-luna", "api_key": "sk-typed-key"}).status_code == 400
+    assert (settings.CONFIG_DIR / "models.json").stat().st_mode & 0o077 == 0        # 0600
 
 
-def test_understanding_model_role_persists_and_is_listed(client):
-    other = make("u", "openai/gpt-6-luna")
-    assert client.get("/api/llm-models").json()["understanding_id"] is None
-    assert client.put("/api/llm-understanding/default", json={"id": other["id"]}).json() == {"understanding_id": other["id"]}
-    assert client.get("/api/llm-models").json()["understanding_id"] == other["id"]
-    assert llm_config.understanding_default() == other["id"]
-    assert client.put("/api/llm-understanding/default", json={"id": "nope"}).status_code == 400
-    assert client.put("/api/llm-understanding/default", json={"id": None}).json() == {"understanding_id": None}
-    client.put("/api/llm-understanding/default", json={"id": other["id"]})
-    llm_config.delete(other["id"])
-    assert client.get("/api/llm-models").json()["understanding_id"] is None
-
-
-def test_a_model_without_its_key_means_rules_only(client, monkeypatch):
-    monkeypatch.delenv("MISTRAL_API_KEY", raising=False)
-    entry = llm_config.create({"model_name": "keyless", "litellm_params": {"model": "mistral/mistral-small-latest", "api_key": "os.environ/MISTRAL_API_KEY"},
-                               "capabilities": {"tools": True, "vision": False}})
-    assert asyncio.run(understand.model_params(entry["id"])) is None
-    llm_config.delete(entry["id"])
-
-
-def test_understanding_model_resolution_order(client, monkeypatch):
-    import inference
-    seen = []
-
-    async def params_for(entry, options):
-        seen.append(entry["id"])
-        return {"model": entry["litellm_params"]["model"]}
-    monkeypatch.setattr(inference, "params_for", params_for)
-    monkeypatch.delenv("LDRAW_NOVA_UNDERSTAND_LLM_ID", raising=False)
-    for entry in llm_config.list_entries()[0]:
-        llm_config.delete(entry["id"])
-    assert asyncio.run(understand.model_params()) is None                    # nothing configured: rules only
-    main = make("main", "openai/gpt-6-luna")
-    assert asyncio.run(understand.model_params()) and seen[-1] == main["id"]  # no Haiku: the main model
-    haiku = make("haiku", understand.DEFAULT_MODEL)
-    asyncio.run(understand.model_params())
-    assert seen[-1] == haiku["id"]                                           # Haiku 5.5 once added
-    llm_config.set_understanding_default(main["id"])
-    asyncio.run(understand.model_params())
-    assert seen[-1] == main["id"]                                            # the Settings choice wins
-    asyncio.run(understand.model_params(haiku["id"]))
-    assert seen[-1] == haiku["id"]                                           # an explicit id wins over Settings
-    for entry in (main, haiku):
-        llm_config.delete(entry["id"])
-
-
-# ------------------------------------------------------------------ endpoints
-
-def test_describe_endpoint_contract(client, provider):
-    provider.specs["a green pickup with a white roof"] = {"intent": "new_model", "subject": {"family": "truck", "kind": "pickup"},
-                                                          "colours": {"body": "Green", "roof": "White"}}
-    body = client.post("/api/describe", json={"text": "a green pickup with a white roof", "build_id": "b1"}).json()
-    assert body["route"] == "generator" and body["generator"] == "pickup" and body["params"]["roof"] == "white"
-    assert body["build_id"] == "b1" and body["understanding_cost_eur"] > 0 and body["understood_by"] == "llm"
-    assert {"notes", "confidence", "cost_eur", "seconds_estimate"} <= set(body)
-    assert client.post("/api/describe", json={"text": "  "}).status_code == 422
-    assert client.post("/api/describe", json={"text": "make the roof blue", "current": {"generator": "nope", "params": {}}}).status_code == 422
-    edit = client.post("/api/describe", json={"text": "make the roof blue", "current": HOUSE}).json()
-    assert edit["route"] == "edit" and edit["understanding_cost_eur"] == 0.0
-    assert len(provider.calls) == 1
-
-
-def test_describe_without_any_model_falls_back_to_keywords(client, monkeypatch):
-    async def none(llm_id=None):
-        return None
-    monkeypatch.setattr(understand, "model_params", none)
-    body = client.post("/api/describe", json={"text": "I want a yellow pickup"}).json()
+def test_without_any_model_keywords_decide(monkeypatch):
+    monkeypatch.setattr(understand, "model_params", lambda: None)
+    body = describe("I want a yellow pickup")
     assert body["route"] == "generator" and body["generator"] == "pickup" and body["understood_by"] == "rules_fallback"
     assert body["understanding_cost_eur"] == 0.0 and body["confidence"] <= 0.5 and "keywords" in body["notes"][0]
-
-
-def test_estimate_endpoint_is_rules_only_and_fast(client, provider):
-    cases = {"Build a small red car with four black wheels": ("generator", 1.0), "a red pickup": ("generator", None),
-             "Design a harbour crane with a long boom and a cargo dock": ("needs_ai", 1.0), "a hot air balloon": ("clarify", None),
-             "hello": ("clarify", None)}
-    slowest = 0.0
-    for text, (route, confidence) in cases.items():
-        started = time.perf_counter()
-        body = client.get("/api/describe/estimate", params={"text": text}).json()
-        slowest = max(slowest, time.perf_counter() - started)
-        assert body["route"] == route, text
-        assert confidence is None or body["confidence"] == confidence
-        assert 0 <= body["confidence"] <= 1
-    assert slowest < 0.2
-    fast = client.get("/api/describe/estimate", params={"text": "a red pickup"}).json()
-    assert fast["hint"].startswith("Fast path: free") and fast["took_ms"] < 200 and fast["confidence"] < 1
-    ai = client.get("/api/describe/estimate", params={"text": "Design a harbour crane with a long boom and a cargo dock"}).json()
-    assert ai["hint"].startswith("AI build: ~€") and ai["estimate"]["minutes_high"] > ai["estimate"]["minutes_low"]
-    assert client.get("/api/describe/estimate", params={"text": "make the roof blue", "generator": "house"}).json()["route"] == "edit"
-    assert client.get("/api/describe/estimate").json()["route"] == "clarify"
-    assert provider.calls == []                                               # the estimate never reaches the model
-
-
-def test_estimate_without_a_loaded_registry_is_still_instant(client, provider):
-    generator_bridge.set_registry(None)
-    started = time.perf_counter()
-    body = client.get("/api/describe/estimate", params={"text": "a red pickup"}).json()
-    assert time.perf_counter() - started < 0.2 and body["route"] == "generator"
-    assert client.get("/api/describe/estimate", params={"text": "Design a harbour crane with a long boom and a cargo dock"}).json()["route"] == "needs_ai"
-    assert client.get("/api/describe/estimate", params={"text": "a hot air balloon"}).json()["route"] == "clarify"       # honest: the rules cannot place it
 
 
 def test_registry_dump_matches_the_toolkit_when_available():
@@ -410,21 +295,6 @@ def test_a_template_wins_only_a_kind_no_generator_owns():
         assert params["colour_body"] == "red" and params["z_delta"] == 0
     finally:
         generator_bridge.set_registry(REGISTRY)
-
-
-def test_estimate_with_a_generator_loads_a_cold_registry(client, provider, monkeypatch):
-    loaded = []
-
-    async def ensure():
-        loaded.append(1)
-        generator_bridge.set_registry(REGISTRY)
-        return REGISTRY
-
-    generator_bridge.set_registry(None)
-    monkeypatch.setattr(generator_bridge, "cached", lambda: REGISTRY if loaded else None)
-    monkeypatch.setattr(generator_bridge, "ensure", ensure)
-    body = client.get("/api/describe/estimate", params={"text": "make the roof blue", "generator": "house"}).json()
-    assert body["route"] == "edit" and loaded == [1]
 
 
 # ------------------------------------------------------------------ wave 2: broader rules, steps, preview, asking
@@ -470,17 +340,6 @@ def test_new_model_then_edit_runs_as_ordered_steps(provider):
     valid(decision)
 
 
-def test_big_size_change_is_previewed_and_small_ones_are_not(provider):
-    small = describe("make it 2 studs longer", CAR)
-    assert small["route"] == "edit" and "preview" not in small
-    big = describe("make it 10 studs longer", CAR)
-    assert big["route"] == "edit" and big["preview"]["reasons"] and big["changes"]
-    manual = describe("make it 2 studs longer", {**CAR, "manual_edits": True})
-    assert "manual edits" in manual["preview"]["reasons"][0]
-    recolour = describe("make the roof red", {**HOUSE, "manual_edits": False})
-    assert "preview" not in recolour
-
-
 def test_low_confidence_or_ambiguity_asks_with_chips_instead_of_applying(provider):
     ambiguity = {"field": "size", "question": "Studs or bricks?", "options": ["6x8 studs", "6x8 bricks"]}
     provider.specs["a 6 x 8 shed please"] = {"intent": "new_model", "subject": {"family": "house", "kind": "cottage"},
@@ -514,7 +373,7 @@ def test_grammar_text_drops_a_flat_value_it_would_be_overridden_by(provider):
 
 def test_grammar_text_that_is_only_partly_understood_goes_to_the_understanding_step(provider):
     provider.specs["three storeys and sing a song"] = {"intent": "other", "subject": {"family": "other"}}
-    result = asyncio.run(fast_path.describe("three storeys and sing a song", current=BUILDING, llm_id=None))
+    result = asyncio.run(fast_path.describe("three storeys and sing a song", current=BUILDING))
     assert result.get("understood_by") != "grammar" and result.get("params", {}).get("storeys", {}).get("count") != 3
 
 

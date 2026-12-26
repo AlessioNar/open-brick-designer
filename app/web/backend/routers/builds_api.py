@@ -1,35 +1,28 @@
-"""Builds: create, list, open, rename; generate a version from a generator; import a model file; attach a chat.
+"""Builds: create, list, open, rename, delete; the generators; import a model file.
 
-A build is a model project with versions (see builds.py). The 3D editor serves a build through
-/api/builds/{id}/editor (routers/editor.py), the chat through /api/builds/{id}/chat (a chat stores build_id).
+A build is a model project with versions (see builds.py). Its draft lives in routers/workspace_api.py and editor.py.
 """
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import re
 import shutil
-import time
 from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 import build_worker
 import builds
 import gallery
-import run_state
 import sandbox
 import settings
 from store import get_store
 from .common import not_found
-from .editor import _session, _view, edit_model_file, open_session
 
 router = APIRouter()
 MAX_IMPORT_BYTES = 16 * 1024 * 1024
-PREVIEW_KEEP_SECONDS = 6 * 3600
 _generators: dict[str, Any] = {}
 
 
@@ -56,13 +49,11 @@ def _check(store, build_id: str) -> dict:
 @router.delete("/api/builds/{build_id}")
 async def builds_delete(build_id: str):
     """Delete a build: every version file (with its preview, parts list, GLB) and its folder (draft, proposals,
-    editor work). Chats attached to it are kept and detached, so they move to Older chats."""
+    editor work) and quick-change history."""
     from .models_gallery import delete_model_file      # lazy: that router imports builds too
     store = get_store()
     record = _check(store, build_id)
     chats = [c for c in store.list_chats() if c.get("build_id") == build_id or c["id"] in record.get("chats", [])]
-    if any(run_state.is_running(c["id"]) for c in chats):
-        raise HTTPException(409, "A chat on this build is still running. Stop it first.")
     deleted = []
     for entry in builds.versions(build_id):
         if entry["path"].is_file() and not entry["path"].is_symlink():
@@ -79,9 +70,13 @@ async def builds_delete(build_id: str):
         shutil.rmtree(folder)
     builds.forget(store, build_id)
     for chat in chats:
-        if chat.get("build_id") == build_id:
+        if chat.get("build_id") != build_id:
+            continue
+        if all("_fast_path" in m for m in store.messages(chat["id"])):       # only quick changes: the build's own history
+            store.delete_chat(chat["id"])
+        else:                                                                # an old agent chat stays on disk
             store.update_chat(chat["id"], build_id=None)
-    return {"deleted": deleted, "chats_kept": [c["id"] for c in chats]}
+    return {"deleted": deleted}
 
 
 def _detail(store, slug: str) -> dict:
@@ -89,14 +84,12 @@ def _detail(store, slug: str) -> dict:
     index = builds.Index(store)
     rows = builds.version_rows(store, slug, index=index)
     gallery.ensure_artifacts(r_path for r_path in (settings.GENERATED_DIR / r["file"] for r in rows[-3:]) if r_path.is_file())
-    chats = [{"id": c["id"], "title": c["title"], "updated_at": c["updated_at"], "running": run_state.is_running(c["id"]),
-              "attached": c.get("build_id") == slug} for c in index.chats_of(slug)]
     source = dict(record.get("source") or {"kind": "empty"})
     if source["kind"] == "empty" and rows:
         source["kind"] = rows[0]["origin"]
     summary = builds.summary(store, slug, {**record, "source": source}, index, builds.group_versions())
     latest = rows[-1] if rows else None
-    return {"build": summary, "versions": rows, "chats": chats, "source": source,
+    return {"build": summary, "versions": rows, "source": source,
             "settings_open": bool(latest) and source.get("generator") is not None,
             "latest_from_generator": bool(latest) and latest["origin"] == "generator",
             "pending": any(r["status"] in ("queued", "rendering") or r["bom_status"] in ("queued", "rendering") for r in rows)}
@@ -129,10 +122,7 @@ def _build_items() -> list[dict]:
 
 
 def _builds_payload(items: list[dict]) -> dict:
-    store = get_store()
-    older = [{"id": c["id"], "title": c["title"], "updated_at": c["updated_at"], "running": run_state.is_running(c["id"])}
-             for c in builds.older_chats(store)]
-    return {"builds": items, "older_chats": older, "pending": sum(1 for b in items if b["pending"])}
+    return {"builds": items, "pending": sum(1 for b in items if b["pending"])}
 
 
 class NewBuild(BaseModel):
@@ -201,64 +191,7 @@ def _first_error(reply: dict) -> str:
     return "; ".join(str(d.get("message") or d)[:200] for d in errors[:3]) or "The generator's model did not pass its checks"
 
 
-@router.post("/api/generators/preview")
-async def generator_preview(body: GenerateRequest):
-    """A quick, unchecked build of (generator, params) for the live preview in the New build form. Cached by the worker."""
-    store = get_store()
-    folder = store.builds_dir / ".previews"
-    folder.mkdir(parents=True, exist_ok=True)
-    sandbox.give_to_agent(folder)
-    for old in folder.glob("p-*.mpd"):
-        if time.time() - old.stat().st_mtime > PREVIEW_KEEP_SECONDS:
-            old.unlink(missing_ok=True)
-    name = "p-" + hashlib.sha256(f"{body.generator}{sorted(body.params.items())}".encode()).hexdigest()[:20]
-    reply = await _worker({"op": "build", "outdir": str(folder), "generator": body.generator, "params": body.params,
-                           "name": name, "geometry": False, "glb": False})
-    if not reply.get("ok") or "mpd" not in reply.get("paths", {}):
-        raise HTTPException(422, _first_error(reply))
-    return {"model_url": f"/api/generators/previews/{name}.mpd?v={int(time.time())}", "generator": reply.get("generator")}
-
-
-@router.get("/api/generators/previews/{name}.mpd")
-def generator_preview_file(name: str):
-    if not re.fullmatch(r"p-[0-9a-f]{20}", name):
-        not_found()
-    path = get_store().builds_dir / ".previews" / f"{name}.mpd"
-    if not path.is_file():
-        not_found()
-    return FileResponse(path, media_type="text/plain; charset=utf-8", headers={"Cache-Control": "no-cache"})
-
-
-@router.post("/api/builds/{build_id}/generate")
-async def builds_generate(build_id: str, body: GenerateRequest):
-    """Build (generator, params) and save it as the build's next version, remembering the parameters for 'Change settings'."""
-    store = get_store()
-    _check(store, build_id)
-    builds.ensure(store, build_id)
-    key = store.build_key(build_id)
-    outdir = store.work_dir(key) / "generated"
-    outdir.mkdir(parents=True, exist_ok=True)
-    sandbox.give_to_agent(outdir)
-    reply = await _worker({"op": "build", "outdir": str(outdir), "generator": body.generator, "params": body.params,
-                           "name": "model", "geometry": True, "glb": False})
-    if not reply.get("ok") or "mpd" not in reply.get("paths", {}):
-        raise HTTPException(422, _first_error(reply))
-    generated = reply["generator"]
-    target = builds.copy_into_generated(store, build_id, Path(reply["paths"]["mpd"]))
-    warnings = [d["message"] for d in reply.get("diagnostics", []) if d.get("severity") == "warning" and d.get("message")][:5]
-    record = builds.get(store, build_id) or {}
-    kind = (record.get("source") or {}).get("kind")
-    source = {"kind": kind if kind not in (None, "empty") else "generator",
-              "generator": generated["generator"], "params": generated["params"]}
-    builds.record_version(store, build_id, record.get("title") or build_id, target, "generator", warnings, source=source)
-    gallery.ensure_artifacts([target])
-    version = int(re.search(r"-v(\d+)", target.stem).group(1))
-    return {"version": version, "file": target.name, "model_url": "/files/generated/" + target.name,
-            "generator": generated["generator"], "params": generated["params"], "notes": generated.get("notes", []),
-            "cached": reply.get("cached", False)}
-
-
-# --- import, editor, chat --------------------------------------------------------------------
+# --- import --------------------------------------------------------------------
 
 class ImportRequest(BaseModel):
     filename: str = Field(max_length=200)
@@ -290,40 +223,12 @@ async def builds_import(build_id: str, body: ImportRequest):
     return {"version": int(re.search(r"-v(\d+)", target.stem).group(1)), "file": target.name}
 
 
-@router.post("/api/builds/{build_id}/edit")
-async def builds_edit(build_id: str):
-    """Open the build in the 3D editor: from its latest version, or from an empty plan when it has none yet."""
-    store = get_store()
-    _check(store, build_id)
-    builds.ensure(store, build_id)
-    files = builds.versions(build_id)
-    if files:
-        return await edit_model_file(store, files[-1]["path"].name)
-    key = store.build_key(build_id)
-    view = (await open_session(store, key, name=build_id, empty=True)) if _session(store, key) is None else _view(store, key)
-    return {**view, "build": build_id, "file": None, "editor_url": f"/build/{build_id}/edit"}
-
-
-class BuildChat(BaseModel):
-    llm_model_id: Optional[str] = None
-    new: bool = False
-
-
-def attached_chat(store, build_id: str, llm_model_id: Optional[str] = None, new: bool = False) -> dict:
-    """The build's latest attached chat, created on first use (one saved history per build)."""
+def attached_chat(store, build_id: str) -> dict:
+    """The build's saved quick-change history, a chat record created on first use."""
     record = builds.ensure(store, build_id)
-    if not new:
-        attached = [c for c in (store.get_chat(i) for i in record["chats"]) if c and c.get("build_id") == build_id]
-        if attached:
-            return max(attached, key=lambda c: c["updated_at"])
-    chat = store.create_chat(llm_model_id=llm_model_id, build_id=build_id)
+    attached = [c for c in (store.get_chat(i) for i in record["chats"]) if c and c.get("build_id") == build_id]
+    if attached:
+        return max(attached, key=lambda c: c["updated_at"])
+    chat = store.create_chat(build_id=build_id)
     builds.attach_chat(store, build_id, chat["id"])
     return chat
-
-
-@router.post("/api/builds/{build_id}/chat")
-async def builds_chat(build_id: str, body: BuildChat):
-    """Start a chat attached to the build, or reopen its latest attached chat."""
-    store = get_store()
-    _check(store, build_id)
-    return attached_chat(store, build_id, body.llm_model_id, body.new)

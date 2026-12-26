@@ -1,6 +1,6 @@
 # The Python toolkit and the `ldraw-agent` command line
 
-The toolkit is the Python package `ldraw_tools/` plus its command line, `./ldraw-agent`. It is the part of Open Brick Designer that knows LEGO and LDraw: it reads and writes model files, checks that a model is physically plausible, builds models from generators, snaps parts together, and renders pictures. The web app does not import it directly. It runs the toolkit in a separate, resident process (the "build worker") and the AI agent drives the same functions through the command line. Every command prints a JSON report, which is what makes it usable by both people and an AI.
+The toolkit is the Python package `ldraw_tools/` plus its command line, `./ldraw-agent`. It is the part of Open Brick Designer that knows LEGO and LDraw: it reads and writes model files, checks that a model is physically plausible, builds models from generators, snaps parts together, and renders pictures. The web app does not import it directly. It runs the toolkit in a separate, resident process (the "build worker") and coding agents drive the same functions through the command line. Every command prints a JSON report, so both people and programs can use it.
 
 ## How it works
 
@@ -11,7 +11,7 @@ The toolkit is the Python package `ldraw_tools/` plus its command line, `./ldraw
 | **LDraw** | The open file format for LEGO models. A text file of numbered lines; type 1 lines place a part (position, a 3x3 rotation matrix, colour, part file). Coordinates are in LDraw units (LDU): a stud is 20 LDU apart, a brick body is 24 LDU high, a plate 8 LDU, and **negative Y is up**. The official parts library (`LDRAW_DIR`) supplies thousands of `.dat` part files |
 | **MPD** | Multi-Part Document: one LDraw file holding several sub-models (`0 FILE name.ldr` blocks). Everything the app saves and shows is an MPD |
 | **Plan (`plan.json`)** | The toolkit's own JSON description of a model, validated by `ldraw_tools/data/plan.schema.json`. A plan has sections (sub-models), steps (build order), and placements with an `id`, a `ref` (part), a `colour`, one position mode (`at`, `on`, `attach` or `snap`) and an optional `role`. The builder turns a plan into an MPD. Plans, not MPDs, are what generators and the editor produce and change |
-| **Generator script** | Code that produces a plan from parameters; see [generators-and-grammar.md](generators-and-grammar.md). For hand-made models the agent writes a small Python script that calls `build_plan` |
+| **Generator script** | Code that produces a plan from parameters; see [generators-and-grammar.md](generators-and-grammar.md). For hand-made models a coding agent writes a small Python script that calls `build_plan` |
 | **Validation** | `validate`, `build` and `cad-check` check syntax, missing parts, cycles, BFC and units, and (with geometry) overlaps and connectivity |
 | **Collision** | `ldraw_tools/collision.py` and `geometry.py` use conservative box tests. A box overlap is evidence, not proof of a collision, because studs legitimately overlap sockets |
 | **Snapping / connectors** | Parts carry connector metadata (stud, anti-stud, axle, pin...) from the library and the LDCad shadow library in `data/offLibShadow/`. `snap` moves a part so a chosen pair of connectors mate; `connectors` lists them |
@@ -35,7 +35,7 @@ Start-up is slow: loading the parts library costs 15 to 25 seconds per CLI call.
 
 ### How the agent instructions relate
 
-`instructions.md` at the repository root is the task prompt for the AI agent: prepare, plan, build reproducibly, check, deliver. It tells the agent to use `./ldraw-agent` for everything and links to the guides in `docs/agent/` (LDraw rules, geometry, validation, vehicles, spaceships, Technic, mechanisms, tool reference in `docs/agent/tooling.md`). The web app injects these into the agent's system prompt (see [ai-agent.md](ai-agent.md)). When you add or rename a CLI command, update `docs/agent/tooling.md` and, if the workflow changes, `instructions.md`, or the agent will not know about it.
+`instructions.md` at the repository root is the task prompt for a coding agent: prepare, plan, build reproducibly, check, deliver. It tells the agent to use `./ldraw-agent` for everything and links to the guides in `docs/agent/` (LDraw rules, geometry, validation, vehicles, spaceships, Technic, mechanisms, tool reference in `docs/agent/tooling.md`). An agent working in the repository reads them there; one connected to the app reads them from its scripts (see [agents-over-mcp.md](agents-over-mcp.md)). When you add or rename a CLI command, update `docs/agent/tooling.md` and, if the workflow changes, `instructions.md`, or agents will not know about it.
 
 ## Where the code is
 
@@ -155,6 +155,6 @@ CI runs the ontology subset with `pytest -q --noconftest`, and the full suite in
 - [generators-and-grammar.md](generators-and-grammar.md): the deterministic builders in `ldraw_tools/`
 - [request-lifecycle.md](request-lifecycle.md): how a request reaches them
 - [backend.md](backend.md): the build worker and the toolkit environment
-- [ai-agent.md](ai-agent.md): how the agent uses the command line
+- [agents-over-mcp.md](agents-over-mcp.md): how a coding agent reaches the toolkit through the app
 - [jev-and-search.md](jev-and-search.md), [sets.md](sets.md), [ontology.md](ontology.md), [testing-and-ci.md](testing-and-ci.md)
 - Agent guides: `docs/agent/tooling.md`, `docs/agent/validation.md`, `docs/agent/ldraw-reference.md`

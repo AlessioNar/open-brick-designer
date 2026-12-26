@@ -7,7 +7,7 @@ The app runs on your own computer with no login, so its security is about keepin
 - The app is local, with **no login**, on `127.0.0.1:8765`.
 - Three attackers are considered:
   1. a malicious web page the owner visits;
-  2. a prompt-injected agent whose code runs in the sandbox;
+  2. a prompt-injected coding agent whose scripts run in the sandbox;
   3. a compromised dependency at rebuild.
 
 ## What protects what
@@ -17,7 +17,8 @@ The app runs on your own computer with no login, so its security is about keepin
 | **Sandbox user `agent`** with a scrubbed environment, CPU/file/output limits and a process-group kill | Agent code reading keys or damaging the app | `app/web/backend/sandbox.py` |
 | `/config` is root-only (0700) | Agent code reading LLM keys | `app/Dockerfile`, `app/web/backend/settings.py` |
 | **Firewall**: `agent` cannot reach the app's own port, `host.docker.internal` or the gateway | Agent code calling the unauthenticated API (H1) | `app/entrypoint.sh` |
-| Endpoint-change guard on LLM entries | Redirecting a saved key to an attacker host (H1) | `llm_config._guard_endpoint_change` |
+| **Token on `/mcp`** (`LDRAW_NOVA_MCP_TOKEN`), off when unset; no tool saves a version or deletes | Another local program, or a misled agent, changing builds | `app/web/backend/mcp_server.py` |
+| LLM keys are stored as references and masked in every answer | Reading a key through the API | `app/web/backend/llm_config.py` |
 | **Host header allowlist** (421 otherwise): `localhost`, `host.docker.internal`, IP literals, `LDRAW_NOVA_ALLOWED_HOSTS` | DNS rebinding (H2) | `app/web/backend/main.py` |
 | Cross-site API requests rejected (403) | Malicious pages | `main.py` `same_origin_api` |
 | Forbidden env var names (`PATH`, `LD_*`, `PYTHON*`, ...) | Code injection through Settings (M1) | `app/web/backend/environment_config.py` |
@@ -28,7 +29,8 @@ The app runs on your own computer with no login, so its security is about keepin
 
 ## Residual risks to know
 
-- **Agent code has internet access.** A prompt-injected agent with full permissions can send out whatever it can read. That includes **the Jev key**, which is why it should be a separate key with a low cap.
+- **Agent code has internet access.** A script from a prompt-injected agent can send out whatever it can read: the work folders and models of your builds, your parts lists. It can also read **the Jev key**, which is why it should be a separate key with a low cap.
+- **The agent's own client is outside our control.** It runs on your computer with the access you gave it there; the sandbox covers only what it sends to `run_script`.
 - **The database is out of the agent's reach.** The password is a root-only file (never an environment variable), the `agent` user is rejected on port 5432 by the same firewall step, and `db` has no published port on an internal network ([database.md](database.md)).
 - **The firewall depends on a capability.** If the container starts without NET_ADMIN, Settings shows "Sandbox isolation: off", and the H1 path is open again.
 - **No login.** Binding to `0.0.0.0` (`LDRAW_NOVA_WEB_BIND`) exposes everything to the LAN.

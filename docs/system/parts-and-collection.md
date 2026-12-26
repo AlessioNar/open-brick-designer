@@ -1,6 +1,6 @@
 # My Parts: the collection
 
-My Parts is where the owner keeps track of the LEGO bricks they physically have. The app adds every source of bricks together (a Brickit scan, a BrickLink order, a Rebrickable export, a whole set, a few loose pieces typed in) into one **collection**. The collection then drives three things: what the AI agent is told it may use, the "N of M owned" check in the editor, and the "What can I build?" ranking.
+My Parts is where the owner keeps track of the LEGO bricks they physically have. The app adds every source of bricks together (a Brickit scan, a BrickLink order, a Rebrickable export, a whole set, a few loose pieces typed in) into one **collection**. The collection then drives three things: what a coding agent finds with `my_parts`, the "N of M owned" check in the editor, and the "What can I build?" ranking.
 
 Whole sets and the set pages are documented separately in [sets.md](sets.md). This page covers the collection itself, how parts get in, how they come out, and how they are used.
 
@@ -16,7 +16,7 @@ A **source** is one file of owned bricks. The older code calls it an "inventory"
 | `set` | The parts of a set, copied in when the set is added (see [sets.md](sets.md)) | Yes |
 | `loose` | The single built-in source with id `loose` ("Loose parts"), where Quick add and manual edits go | Yes |
 
-The collection is not a separate store. It is every source summed, exactly as the per-chat "which lists to use" setting already summed them. Only **exact** rows (a specific LDraw part in a specific LDraw colour) are ever counted. LDraw is the open parts library the whole app uses for part numbers and colour codes.
+The collection is not a separate store. It is every source summed. Only **exact** rows (a specific LDraw part in a specific LDraw colour) are ever counted. LDraw is the open parts library the whole app uses for part numbers and colour codes.
 
 ### "Maybe" pieces and the review queue
 
@@ -94,22 +94,14 @@ Every set and parts list can say where it is kept: `place`, the owner's own word
 - It ranks by brick coverage, not by text relevance, so there is no search engine involved.
 - The roughly 20,000-set offline catalogue is **not** used by this ranking. It has its own `ldraw-agent sets buildable` command-line ranking (see [sets.md](sets.md)); the web app does not call it.
 
-### Parts check and parts steering
+### Parts check
 
 | Where | What it shows | Code |
 |---|---|---|
-| Editor and workspace Parts tab | "N of M owned" for the draft, plus missing lines | `GET /api/builds/{id}/draft/parts-check`, `workspace.check()` in `app/web/backend/workspace.py`, which uses `reservations.available_totals()` |
-| Agent chat with parts steering | A `parts-check.json` card: short lines, parts not owned, colour substitutions | `check_model()` in `ldraw_tools/inventory.py`, `attach_parts_checks()` in `parts_steering.py` |
+| Workspace | "N of M owned" for the draft, plus missing lines | `GET /api/builds/{id}/draft/parts-check`, `workspace.check()` in `app/web/backend/workspace.py`, which uses `reservations.available_totals()` |
+| A coding agent's script | Short lines, parts not owned, colour substitutions for a model file | `./ldraw-agent inventory check`, `check_model()` in `ldraw_tools/inventory.py` |
 
-**Steering** is a per-chat setting, saved with the chat (`PartsControl.tsx`):
-
-| Mode | Effect on the agent |
-|---|---|
-| `off` | Owned parts are ignored |
-| `prefer` | The system prompt lists the chosen parts lists and the top owned parts and colours, and the agent gets the `my_parts` and `buildable_models` tools |
-| `only` | The agent may use only owned parts |
-
-Builds in the workspace use `prefer` whenever parts lists exist. The prompt block is capped at 6,000 bytes and list names reach the model only after `safe_name()` strips unusual characters, because names are user text.
+The parts check only informs: a part the owner lacks can still be placed. Coding agents search the free bricks with the MCP tool `my_parts` ([agents-over-mcp.md](agents-over-mcp.md)). List names and descriptions are user text, so they reach an agent only after `safe_name()` strips unusual characters.
 
 ## Where the code is
 
@@ -124,7 +116,7 @@ Builds in the workspace use `prefer` whenever parts lists exist. The prompt bloc
 | `app/web/backend/quick_add.py` | The rule-based Quick add grammar: `parse()`, `parse_line()` |
 | `app/web/backend/reservations.py` | `reserve()`, `release()`, `set_state()`, `reserved_totals()`, `available_totals()`, `shortage()`, `export_shortage()` |
 | `app/web/backend/buildable.py` | Runs the toolkit ranking, background cache warm-up, status |
-| `app/web/backend/parts_steering.py` | Steering modes, prompt block, parts-check payloads |
+| `app/web/backend/parts_steering.py` | `safe_name()`, `colour_name()`: text and colours made safe to show an agent |
 | `app/web/backend/collection_export.py` | Export: `lines_for()`, `build()` |
 | `app/web/backend/part_info.py` | Part descriptions, categories, sizes and colour names from the LDraw library |
 | `app/web/backend/part_images.py` | Lazy part thumbnails: `get()`, `status()` |
@@ -134,7 +126,7 @@ Builds in the workspace use `prefer` whenever parts lists exist. The prompt bloc
 | `ldraw_tools/importers.py`, `ldraw_tools/bricklink.py`, `ldraw_tools/inventory.py` | Format detection and parsing, Rebrickable mapping, `check_model()` |
 | `ldraw_tools/buildable.py` | The ranking and its on-disk cache |
 | `app/web/frontend/src/pages/Parts.tsx` | The My Parts page (`/parts`, and `/parts/:id` for one source) |
-| `app/web/frontend/src/components/parts/` | `CollectionView`, `SourcesView`, `ReviewQueue`, `UploadDialog`, `QuickAddDialog`, `ExportDialog`, `SourceHistory`, `PartThumb`, `PartsControl`, `BuildablePanel`, `ReservedView`, `BuiltButton`, `ShortageDialog` and others |
+| `app/web/frontend/src/components/parts/` | `CollectionView`, `SourcesView`, `ReviewQueue`, `UploadDialog`, `QuickAddDialog`, `ExportDialog`, `SourceHistory`, `PartThumb`, `BuildablePanel`, `ReservedView`, `BuiltButton`, `ShortageDialog` and others |
 
 The frontend splits like this. `Parts.tsx` has three views, switched with the `?view=` query: **Collection** (browse and edit every part, filter by source), **Sources** (one card per imported list, not sets) and **Colour review**. The "+ Add parts" menu (`AddPartsMenu.tsx`) is the single way in: Quick add, Add a set, Import a file. The set-related pieces (`SetsView`, `ReservedView`, `BuildablePanel`, `AddSetDialog`) are used by the My Sets page; see [sets.md](sets.md).
 
@@ -144,7 +136,7 @@ Sources live as files by default, and can live in PostgreSQL. The switch is `use
 
 A source file is JSON: `rows` of `{part, colour, qty, rb_part, rb_colour, note?}`, plus `kind`, `set` (for sets), `origin` (the format it came from), `review` (maybe pieces), `unmapped_parts`, `unmapped_colours`, `warnings`, `import` (parser report), and `schema: 2` once edited. `rb_part` and `rb_colour` remember the Rebrickable ids so exports can use them.
 
-The agent's sandboxed toolkit only ever reads sources. Only the backend writes them.
+The sandboxed toolkit only ever reads sources. Only the backend writes them.
 
 ## API reference
 
@@ -215,6 +207,6 @@ The frontend has no automated tests for these pages; type-check with `npm run bu
 
 - [sets.md](sets.md): the set catalogue, My Sets pages and how sets add parts here.
 - [database.md](database.md) and [data-and-storage.md](data-and-storage.md): the PostgreSQL option and where files live.
-- [ai-agent.md](ai-agent.md): how the agent uses the `my_parts` and `buildable_models` tools.
+- [agents-over-mcp.md](agents-over-mcp.md): the `my_parts` tool.
 - [workspace-and-editor.md](workspace-and-editor.md): the parts check in the editor.
 - Plans: `docs/plans/active/parts-catalogue/PROPOSAL.md` (design and owner decisions), `docs/plans/done/rebrickable-mapping.md`.

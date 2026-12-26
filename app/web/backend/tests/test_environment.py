@@ -4,12 +4,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-import litellm
 import pytest
 from fastapi.testclient import TestClient
 
 import environment_config
-from helpers import ok_reply
 import llm_config
 import main
 
@@ -56,32 +54,17 @@ def test_override_add_update_rename_remove_and_empty_values(monkeypatch):
     assert "LDRAW_TEST_RENAMED" not in os.environ
 
 
-def test_references_and_provider_requests_use_override_immediately(monkeypatch):
+def test_references_use_a_new_key_at_once_and_never_show_it(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "inherited-key")
     client = TestClient(main.app)
-    entry = llm_config.create({"litellm_params": {
-        "model": "openrouter/openai/gpt-6-luna",
-        "api_key": "os.environ/OPENROUTER_API_KEY"}})
-    received = []
-
-    async def completion(**params):
-        received.append(params["api_key"])
-        return ok_reply()
-
-    monkeypatch.setattr(litellm, "acompletion", completion)
-    response = client.put("/api/environment", json={"variables": [
-        {"name": "OPENROUTER_API_KEY", "value": "private-override"}]})
+    entry = llm_config.create("openrouter/openai/gpt-6-luna", "", "os.environ/OPENROUTER_API_KEY")
+    response = client.put("/api/environment", json={"variables": [{"name": "OPENROUTER_API_KEY", "value": "private-override"}]})
     assert response.status_code == 200
-    assert "private-override" not in response.text
-    assert "private-override" not in client.get("/api/environment").text
+    assert "private-override" not in response.text and "private-override" not in client.get("/api/environment").text
     assert response.headers["cache-control"] == "no-store"
-    assert client.post(f"/api/llm-models/{entry['id']}/test").json()["ok"]
-    rows = [row for row in response.json()["variables"] if not row["fixed"]]
-    client.put("/api/environment", json={"variables": [{**rows[0], "value": "replacement-key"}]})
-    assert client.post(f"/api/llm-models/{entry['id']}/test").json()["ok"]
+    assert llm_config.resolve_params(entry)["api_key"] == "private-override"
     client.put("/api/environment", json={"variables": []})
-    assert client.post(f"/api/llm-models/{entry['id']}/test").json()["ok"]
-    assert received == ["private-override", "replacement-key", "inherited-key"]
+    assert llm_config.resolve_params(entry)["api_key"] == "inherited-key"
 
 
 def test_nested_references_and_empty_override_do_not_fall_back(monkeypatch):
@@ -160,7 +143,7 @@ def test_environment_rejects_cross_origin_changes():
 def test_project_openrouter_alias_maps_to_standard_name(monkeypatch):
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.setenv("OPENROUTER_LDRAW_NOVA_API_KEY", "legacy-inherited")
-    entry = {"litellm_params": {"model": "openrouter/openai/gpt-6-sol", "api_key": "os.environ/OPENROUTER_LDRAW_NOVA_API_KEY"}}
+    entry = {"litellm_params": {"model": "openrouter/openai/gpt-6-sol", "api_key": "os.environ/OPENROUTER_API_KEY"}}
     assert llm_config.resolve_params(entry)["api_key"] == "legacy-inherited"
     rows = save_overrides([{"name": "OPENROUTER_LDRAW_NOVA_API_KEY", "value": "saved-legacy"}])
     assert rows[0]["name"] == "OPENROUTER_API_KEY"
@@ -171,7 +154,6 @@ def test_project_openrouter_alias_maps_to_standard_name(monkeypatch):
     save_overrides([{**rows[0], "value": ""}])
     with pytest.raises(ValueError, match="empty"):
         llm_config.resolve_params(entry)
-    assert llm_config.create(entry)["litellm_params"]["api_key"] == "os.environ/OPENROUTER_API_KEY"
 
 
 def test_typesafe_row_is_fixed_private_and_preserves_inherited_value(monkeypatch):

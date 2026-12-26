@@ -7,9 +7,7 @@ from urllib.parse import quote
 
 from fastapi import HTTPException
 
-import builds
 import gallery
-import model_versions
 import settings
 from leocad_render import bom_path_for, snapshot_path_for
 from paths import rel_to
@@ -20,10 +18,9 @@ def not_found(what: str = "not found"):
     raise HTTPException(status_code=404, detail=what)
 
 
-
 def file_url(path: Path, versioned: bool = False) -> Optional[str]:
     """URL of an existing file the web UI may load, else None: /files/... in a
-    web-visible folder of /data (generated/, chats/). data/output is agent-only: never served.
+    web-visible folder of /data (generated/). data/output is agent-only: never served.
 
     `versioned` adds the file's mtime, for images that can be re-rendered under
     the same name: browsers reuse an image already on the page by URL alone."""
@@ -60,29 +57,6 @@ def model_info(path: Path) -> dict:
 
 def is_pending(info: dict) -> bool:
     return info["status"] in ("queued", "rendering") or info["bom_status"] in ("queued", "rendering")
-
-
-def chat_models(store: ChatStore, chat_id: str) -> dict[str, dict]:
-    """The models a chat produced (references into data/generated), keyed by id, oldest first.
-
-    Each carries its per-chat `version` (v1, v2, ... in publish order, whatever file name the agent picked),
-    a human `title`, `latest`, `origin` ("editor" for the person's own publish) and `changes`, the difference
-    from the previous version computed from the two BOMs."""
-    refs = store.models(chat_id)
-    attached = (store.get_chat(chat_id) or {}).get("build_id")      # a build's chat shows the build's version numbers
-    result, previous = {}, None
-    for index, ref in enumerate(refs):
-        path = store.resolve(chat_id, ref["model"])
-        info = model_info(path)
-        file_version = builds.VERSION_RE.match(path.stem) if attached else None
-        result[ref["id"]] = {**info, "id": ref["id"], "name": ref["name"],
-                             "warnings": ref.get("warnings", []), "created_at": ref["created_at"],
-                             "version": int(file_version["n"]) if file_version else ref.get("version") or index + 1, "latest": index == len(refs) - 1,
-                             "title": info["description"] or info["info_heading"] or ref["name"],
-                             "origin": ref.get("origin"),
-                             "changes": model_versions.diff(previous, path) if previous and path.is_file() else None}
-        previous = path if path.is_file() else previous
-    return result
 
 
 def model_origins(store: ChatStore) -> dict[Path, str]:

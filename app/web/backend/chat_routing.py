@@ -1,11 +1,4 @@
-"""Who answers a message in a build's chat: the free fast path ("quick") or the AI agent ("ai").
-
-The mode is decided here, from the saved chat, and shown in the UI. The agent is *engaged* when its turn is the latest
-real turn of the conversation and the task is not finished: it asked the person something, or it has not delivered a
-proposal since the person last wrote. While engaged every message goes to the agent, whatever words it contains
-("dark grey", "step 4"): only an explicit per-message "Quick change instead" reaches the fast path. See
-docs/system/request-lifecycle.md.
-"""
+"""Is a sentence one quick edit command, a reply, or something longer? And what to ask when it is unclear."""
 from __future__ import annotations
 
 import re
@@ -17,64 +10,16 @@ _FILLER = r"(?:(?:please|kindly|can you|could you|would you|will you|just|now|th
 _CONTINUE = re.compile(
     r"^(?:yes|yep|yeah|yup|ok|okay|sure|please|thanks|thank you|go on|go ahead|continue|proceed|next|do it|carry on|keep going|"
     r"sounds good|perfect|great|fine|no|nope|why|how come|what about|how about|and what|step \d+|stop|wait|hold on|however|but)\b")
-_ASKS = re.compile(r"\?\s*\W*$|\b(?:should i|shall i|do you want|would you like|want me to|let me know|please confirm|"
-                   r"go ahead with|ready for step|before i (?:continue|proceed))\b", re.I)
-_STOP = {"this", "that", "these", "those", "same", "other", "rest", "whole", "last", "first", "next", "model", "build", "draft"}
 
 
 def key(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "").strip().lower())
 
 
-def _visible(messages: list[dict]) -> list[dict]:
-    return [m for m in messages if not m.get("_ui_only") and not m.get("_hidden") and m.get("role") in ("user", "assistant", "tool")]
-
-
-def _text(m: dict) -> str:
-    c = m.get("content")
-    return c if isinstance(c, str) else ""
-
-
-def agent_messages(messages: list[dict]) -> list[dict]:
-    return [m for m in _visible(messages) if m["role"] == "assistant" and not m.get("_fast_path")]
-
-
-def state(messages: list[dict], running: bool = False) -> dict:
-    """{mode: ai|quick, has_agent, agent_text, asks}: has_agent says an agent conversation exists at all."""
-    real = _visible(messages)
-    agent = agent_messages(messages)
-    out = {"mode": "quick", "has_agent": bool(agent), "agent_text": next((_text(m) for m in reversed(agent) if _text(m)), ""),
-           "asks": False}
-    # Quick changes made in between (fast-path turns, both sides) don't end an agent conversation: skip them.
-    real = [m for m in real if not m.get("_fast_path")]
-    turns = [m for m in real if m["role"] in ("user", "assistant")]
-    if not turns:
-        return out
-    last = turns[-1]
-    if running or last["role"] == "user":     # a turn is in flight (or died): the agent's
-        out["mode"] = "ai" if (agent or running) else "quick"
-        return out
-    out["asks"] = bool(_ASKS.search(_text(last)[-300:]))
-    last_user = max((i for i, m in enumerate(real) if m["role"] == "user"), default=-1)
-    proposed = any(m["role"] == "tool" and '"proposal"' in _text(m) for m in real[last_user + 1:])
-    if out["asks"] or not proposed:
-        out["mode"] = "ai"
-    return out
-
-
-def is_continuation(text: str, agent_text: str = "") -> bool:
-    """A short reply or follow-up to what the agent said, not a self-contained edit command."""
+def is_continuation(text: str) -> bool:
+    """A short reply or follow-up ("ok", "why?"), not a self-contained edit command."""
     k = key(text)
-    if not k:
-        return False
-    if _CONTINUE.match(k) or k.endswith("?"):
-        return True
-    if agent_text:
-        low = agent_text.lower()
-        for word in re.findall(r"\bthe ([a-z]{4,})\b", k):
-            if word not in understand.ROLES and word not in _STOP and re.search(rf"\b{word}s?\b", low):
-                return True
-    return False
+    return bool(k) and (bool(_CONTINUE.match(k)) or k.endswith("?"))
 
 
 _EDIT_WORDS = re.compile(r"\b(?:make|paint|colou?r|turn|change|set|add|remove|undo|revert|longer|shorter|wider|narrower|taller|bigger|"
@@ -110,7 +55,7 @@ def role_chips(entry: Optional[dict], params: dict) -> tuple[list[str], list[str
     return [f"{t} colour" if t in understand.ROLES else t for t in things], chips[:2]
 
 
-def contextual_clarify(*, title: str, entry: Optional[dict], params: Optional[dict], has_agent: bool, empty: bool,
+def contextual_clarify(*, title: str, entry: Optional[dict], params: Optional[dict], empty: bool,
                        reason: str = "") -> dict:
     """A question about THIS build (never "what would you like to build?" on an existing one)."""
     if empty and not entry:
@@ -123,6 +68,4 @@ def contextual_clarify(*, title: str, entry: Optional[dict], params: Optional[di
         out = {"question": f"What would you like to change on {'the ' + name if entry else name}?{what}", "choices": chips}
     if reason:
         out["question"] = f"{reason} {out['question']}"
-    if has_agent:
-        out["choices"] = [*out["choices"], "Ask the AI"]
     return {"route": "clarify", **out}

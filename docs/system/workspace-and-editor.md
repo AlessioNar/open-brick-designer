@@ -1,6 +1,6 @@
 # Builds, the workspace and the editor
 
-A **build** is one model project with a list of saved versions (v1, v2, ...). The **workspace** is the page where the person works on a build: a 3D canvas with tools, a side panel with chat, parts and piece details, and a bar with the versions. The **editor** is the part that changes the model: every move, rotation, colour change, add and delete is a small operation applied to a JSON "plan", and the model file is rebuilt from the plan. The point of all this is that the person can edit freely, undo anything, and decide when a state becomes a saved version.
+A **build** is one model project with a list of saved versions (v1, v2, ...). The **workspace** is the page where the person works on a build: a 3D canvas with tools, a side panel with requests, parts and piece details, and a bar with the versions. The **editor** is the part that changes the model: every move, rotation, colour change, add and delete is a small operation applied to a JSON "plan", and the model file is rebuilt from the plan. The point of all this is that the person can edit freely, undo anything, and decide when a state becomes a saved version.
 
 Owner decisions for this part are recorded in `docs/plans/done/build-workspace/CONTRACT.md`. Where code and that file differ, this page follows the code.
 
@@ -10,21 +10,20 @@ Owner decisions for this part are recorded in `docs/plans/done/build-workspace/C
 
 ```mermaid
 flowchart TB
-  B["Build b-slug<br/>build.json: title, attached chats, source"]
+  B["Build b-slug<br/>build.json: title, source"]
   B --> V["Versions v1, v2...<br/>data/generated/slug-vN.mpd + .png + .csv"]
   B --> D["Draft = the build's editor session<br/>plan.json, state.json, preview.mpd<br/>+ draft.json: base version, change counter"]
-  B --> P["Proposals from the AI agent<br/>proposals/id.mpd + id.json, newest 20 kept"]
-  B --> C["Attached chat<br/>/data/chats/chat-id"]
+  B --> P["Proposals: coding agents, run_generator<br/>proposals/id.mpd + id.json, newest 20 kept"]
   D -- "Save as vN" --> V
   P -- "Keep in draft" --> D
   V -- "Branch from here" --> D
 ```
 
-- **Build.** Stored in `data/builds/<slug>/build.json` (id `b-<slug>`, title, attached chat ids, `source`). The `source.kind` records how it started: `generator` (with the generator id and parameters), `ai`, `import`, `editor` or `empty`. A model file in `data/generated` with no build folder is still listed as a "legacy build"; its `build.json` is written the first time anything acts on it (`builds.ensure()`).
+- **Build.** Stored in `data/builds/<slug>/build.json` (id `b-<slug>`, title, `source`, the id of its quick-change history). The `source.kind` records how it started: `generator` (with the generator id and parameters), `ai`, `import`, `editor` or `empty`. A model file in `data/generated` with no build folder is still listed as a "legacy build"; its `build.json` is written the first time anything acts on it (`builds.ensure()`).
 - **Version.** An immutable model file `data/generated/<slug>-vN.mpd` with a preview picture and a parts list (BOM). There is no version table: the list is rebuilt by scanning the folder for `<slug>-vN.*` (`builds.group_versions()`, cached until the folder changes). MPD is LDraw's "multi-part document", a text file holding a model and its sub-models.
 - **Draft.** The build's working copy. It is the build's editor session, so there is **one draft per build**, and every edit is written to the server at once (there is no separate autosave step). `draft.json` beside it remembers which version the draft started from and how far it has moved. Leaving the page keeps the draft. The number of **changes** shown in the UI is the net distance in undo steps from the starting point, so an edit followed by its undo counts as zero (`workspace.draft_summary()`, `workspace.touch_draft()`).
-- **Save as vN.** Turns the draft into the next version. It goes through the same publish step the AI agent uses: validate, render a picture, write the BOM (`routers/editor.py`, `editor_publish()`). The file name is forced to `<slug>-vN.mpd`. It is refused when there are no changes or no bricks.
-- **Proposal.** When an AI chat attached to a build publishes a model, it is not a new version. It waits as a proposal (`tools._propose()` calls `workspace.create_proposal()`), and the person previews it, keeps it or discards it. Keeping it replaces the draft's plan as one undoable step.
+- **Save as vN.** Turns the draft into the next version. `save_version()` in `tools.py` checks the file, then a geometry check, the picture and the BOM follow in the background (`routers/editor.py` `save_version()` calls it). The file name is forced to `<slug>-vN.mpd`. It is refused when there are no changes or no bricks.
+- **Proposal.** A whole model a coding agent made is not a new version. It waits as a proposal (`tools.propose()` calls `workspace.create_proposal()`), and the person previews it, keeps it or discards it. Keeping it replaces the draft's plan as one undoable step. See [agents-over-mcp.md](agents-over-mcp.md).
 - **Regenerate** (generator builds only) replaces the draft with freshly generated output as one undoable step; manual edits are replaced and Undo brings them back.
 - **With PostgreSQL** the draft record, proposal records and build records are kept in the database instead of JSON files (`pg_builds.py`); the plan and model files stay on disk. See [database.md](database.md).
 
@@ -36,11 +35,11 @@ A build opens at `/build/:id` (`BuildPage.tsx`, which renders `components/worksp
 
 ```
 +----------------------------------------------------------+
-| App bar (logo, My Builds, My Parts, My Sets, Costs, ...) |
+| App bar (logo, My Builds, My Parts, My Sets, Settings)   |
 +----------------------------------------------------------+
 | TopBar: name, kind tag, status, download, undo/redo, save|
 +------+-------------------------------------+-------------+
-| Tool |                                     | Tabs: Chat  |
+| Tool |                                     | Requests    |
 | Rail |        CanvasPane (3D iframe)       | Parts Piece |
 |      |                                     | Settings    |
 +------+-------------------------------------+ Template    |
@@ -52,11 +51,11 @@ All files are in `app/web/frontend/src/components/workspace/`.
 
 | Component | What it shows and does |
 |---|---|
-| `Workspace.tsx` | The frame. Builds the tab list: Chat always; Parts and Piece; Settings only for a generator build; Template only while "Make this a template" is open. A dot on Chat means a proposal waits; a dot on Piece means something is selected. Also the toast and the confirm dialog. |
-| `TopBar.tsx` | Build name (click to rename), a tag (Generator, Template, AI build, Imported), the status line, a download menu (model file, `.glb`, BOM), a "more" menu (Make this a template, Delete build), Undo, Redo, Discard draft and **Save as vN**. The status reads "v3 · draft, 4 changes · autosaved", "Viewing v2 · read-only", "Previewing an AI proposal", "New build · empty draft" or "v3 · saved". |
+| `Workspace.tsx` | The frame. Builds the tab list: Requests always; Parts and Piece; Settings only for a generator build; Template only while "Make this a template" is open. A dot on Requests means a proposal waits; a dot on Piece means something is selected. Also the toast and the confirm dialog. On a phone the tabs open as a sheet from the bottom, without Parts and Piece. |
+| `TopBar.tsx` | Build name (click to rename), a tag (Generator, Template, AI build, Imported), the status line, a download menu (model file, `.glb`, BOM), a "more" menu (Make this a template, Delete build), Undo, Redo, Discard draft and **Save as vN**. The status reads "v3 · draft, 4 changes · autosaved", "Viewing v2 · read-only", "Previewing a proposal", "New build · empty draft" or "v3 · saved". |
 | `ToolRail.tsx` | Left rail: the six tools (select V, move M, rotate R, add B, paint P, delete Del) and the Edit / View / Player mode switch. Tools are disabled outside Edit mode or while a version is being viewed. |
-| `CanvasPane.tsx` | The canvas iframe (`/viewer/editor.html?space=builds&id=<slug>&embed=1&mode=edit&theme=...`) and its overlays: a read-only banner with "Branch from here" or "Keep in draft" and "Back to draft", a reset-view button, the part count, "Step N of M" in Player mode, a chip describing the selection, and the empty-build card with "Describe it" and "Pick a part". |
-| `ChatPanel.tsx` | The one chat of the build. See the editor chat section below. |
+| `CanvasPane.tsx` | The canvas iframe (`/viewer/editor.html?id=<slug>&mode=edit&theme=...`) and its overlays: a read-only banner with "Branch from here" or "Keep in draft" and "Back to draft", a reset-view button, the part count, "Step N of M" in Player mode, a chip describing the selection, and the empty-build card with "Describe it" and "Pick a part". |
+| `RequestPanel.tsx`, `ProposalCard.tsx` | Waiting proposals and quick changes. See "The Requests tab" below. |
 | `PartsPanel.tsx` | Search box, "Colour for new bricks" picker, a live "Missing from your collection" list, "Your parts" (owned, with what is left after this draft), and "Full library" (every LDraw part; not-owned parts are marked and still allowed). Clicking a part arms the add tool. |
 | `PiecePanel.tsx` | The selected piece(s): name, colour swatches that recolour the selection, position and rotation (read-only numbers), Delete. |
 | `SettingsPanel.tsx` | For generator builds: the generator's parameter form (`GeneratorForm.tsx`, or `BuildingEditor.tsx` for the building grammar, a component tree with preset chips) and a Regenerate button. Changing a setting does nothing until Regenerate is pressed. |
@@ -64,7 +63,7 @@ All files are in `app/web/frontend/src/components/workspace/`.
 | `BottomBar.tsx` | The version strip (each version with origin badge, part count, parts-check mark and geometry-check result; click to view read-only; a "Draft on vN" entry while there are changes) and the **parts check**: "N of M owned", with a pop-up listing the missing parts. Resizable and collapsible. |
 | `Splitter.tsx`, `useLayout.ts` | Drag, arrow keys, double-click reset and collapse for the side panel and the version strip. Sizes are kept in `localStorage` key `obd.ws.layout`. |
 
-State and actions live in `src/workspace/useWorkspace.ts`; the components only render them. Its main pieces: `reloadAll()` refetches the build, workspace and parts check after a backend change; `onCanvasEvent()` handles the canvas messages ([frontend.md](frontend.md) lists the protocol); `viewVersion()`, `branch()`, `save()`, `discard()`, `regenerate()`, `keepProposal()`, `dropProposal()`, `previewProposal()` and `describe()` are the user actions. A selection on the canvas switches the side panel to Piece and back when it clears, except for the chat's own "Show them".
+State and actions live in `src/workspace/useWorkspace.ts`; the components only render them. Its main pieces: `reloadAll()` refetches the build, workspace and parts check after a backend change; `onCanvasEvent()` handles the canvas messages ([frontend.md](frontend.md) lists the protocol); `viewVersion()`, `branch()`, `save()`, `discard()`, `regenerate()`, `keepProposal()`, `dropProposal()`, `previewProposal()` and `ask()` are the user actions. A selection on the canvas switches the side panel to Piece and back when it clears, except for "Show them" in the Requests tab.
 
 ## Editing on the canvas
 
@@ -108,39 +107,31 @@ These work with the canvas focused (it takes focus when clicked) and are ignored
 | `Left` / `Right` | Previous or next step | Player |
 | `Home` / `End` | First or last step | Player |
 
-The undo and redo buttons in the top bar and the Session changes list in the chat do the same as `Ctrl+Z` and `Ctrl+Shift+Z`.
+The undo and redo buttons in the top bar do the same as `Ctrl+Z` and `Ctrl+Shift+Z`.
 
-### Undo, redo and the session changes list
+### Undo and redo
 
 History lives on the server in `state.json` beside the plan (an undo stack and a redo stack), so it survives a page reload. `undo` and `redo` are endpoints (`POST .../editor/undo`, `.../redo`). The number of steps is shown on the buttons. While a version or proposal is being viewed, undo and redo are disabled.
 
-The chat tab has a collapsible **Session changes** list: "Undo (n)" and "Redo (n)" buttons for the draft, the last five quick changes (what each changed), and "Go back to vN" buttons for saved versions. "Go back to vN" is a branch: it replaces the draft with a fresh draft on that version and asks first when the draft has unsaved changes. Undo works on the draft as a whole, step by step; there is no per-entry undo yet.
+Undo works on the draft as a whole, step by step; there is no per-entry undo. To go back to a saved version, open it in the version strip and press **Branch from here**: it replaces the draft with a fresh draft on that version and asks first when the draft has unsaved changes.
 
-## The editor chat
+## The Requests tab
 
-The Chat tab is the only place to talk to the app about the build. Everything is saved in one chat attached to the build (created on first use), so the AI agent later reads quick changes as ordinary history. The design notes are in `docs/ux/editor-chat-journeys.md`; this section lists what is actually built.
+The Requests tab shows what waits for the person and takes quick changes in plain words.
 
-**One timeline with type badges.** Each message carries a small badge (`MessageList.tsx`): **You**, **Free · instant** (answered by the rules, cost 0) or **AI · costs apply**.
+**Proposals.** Each waiting proposal is a card with the parts added, removed and moved, any check warnings, and **Keep in draft**, **Preview** and **Discard**. The workspace looks for new ones every 20 seconds and when the window gets the focus. A build with no parts yet opens on the preview of its first proposal.
 
-**Who answers: Quick or AI.** The server decides the mode from the saved chat (`chat_routing.state()`, returned by `GET /workspace` as `chat_mode` and `agent_chat`). The mode is `ai` while the agent is engaged: its turn is the latest real turn and it either asked the person something or has not yet delivered a proposal since the person last wrote, or a turn is in flight. Otherwise it is `quick`. The composer shows a **Quick / AI switch** and one cost line beside it ("Free · instant", "Costs apply · it asks before it spends", or a live hint while typing such as "Free, about 1 s" or "Needs the AI, about €1-2"). The switch affects one message only.
+**Quick changes.** The text goes to `POST /api/builds/{id}/draft/describe`: rules, then at most one small model call ([request-lifecycle.md](request-lifecycle.md)). The answer has a route:
 
-**Quick path.** In quick mode a message goes to `POST /api/builds/{id}/draft/describe`, the free "fast path" (rules plus at most one cheap reading call; see [request-lifecycle.md](request-lifecycle.md)). The answer has a route:
-
-| Route | What the chat shows | What happens to the draft |
+| Route | What the tab shows | What happens to the draft |
 |---|---|---|
-| `generator` / `edit` | "Built a House from the generator" or "roof colour: red -> blue", with "free", the time, and an **Undo** button on the latest answer, plus any notes | Applied at once as one undo step. A generator answer regenerates only while the draft still matches the generator; otherwise colour and removal words change the model in place, by role or by the canvas selection. |
-| `clarify` | One question, with quick-reply chips in the Needs you tray; after the person answers, the card keeps "You chose: Red" | Nothing changes. |
-| `needs_ai` | "This needs the AI: about €1-2, about 5-10 min" with the reason | Nothing changes, nothing is spent. |
+| `generator` / `edit` | What was built or changed ("roof colour: red -> blue"), the time, the cost if a model read it, any notes, and an **Undo** button on the latest answer | Applied at once as one undo step. A generator answer regenerates only while the draft still matches the generator; otherwise colour and removal words change the model in place, by role or by the canvas selection. |
+| `clarify` | One question with quick-reply chips, and "Show them", which selects the parts the question is about on the canvas | Nothing changes. |
+| `needs_ai` | That it is too big for a quick change, with **Copy a prompt for your coding agent** | Nothing changes. |
 
-An understood edit is applied only when the whole message is one short edit command (`chat_routing.whole_edit_command()`). A reply or follow-up ("yes", "next", "what about...", anything ending in "?") is answered with a clarify about this build instead of a guess. A quick turn is saved with a bracketed note, so the agent knows the app, not it, changed the draft.
+An understood edit is applied only when the whole message is one short edit command (`chat_routing.whole_edit_command()`). A reply or follow-up ("yes", "next", anything ending in "?") is answered with a question about this build instead of a guess. The server saves each turn in the build's history, so a question can be answered later; the tab lists only the requests of this visit.
 
-**Needs you tray.** Whatever waits for the person sits in one tray above the composer: the clarify chips (with "Show them", which selects the parts the question is about on the canvas, and "Just pick for me", which answers with the first choice), or "Ask the AI" and "Cancel" for a `needs_ai` answer, and the AI proposal card ("Keep in draft", "Preview", "Discard", with the +added / removed / moved counts and the cost). "Ask the AI" puts the chat in AI mode and sends the understood request to the agent. Nothing paid runs before it.
-
-**AI path.** In AI mode (or with the switch on AI, or with attachments) the message goes to the agent: `POST /api/chats/{id}/messages`, with the model picker, effort and budget controls of the normal chat composer. Progress streams in live (`useChatStream`). The agent can look at and change the plan with the `editor_state`, `editor_edit` and `editor_open` tools. When it publishes, the result arrives as a proposal.
-
-**Empty chat.** Shows three example prompts as buttons ("Build a small house", "Make the roof blue", "Add two more windows") and a line explaining that simple changes are free and bigger ones show their cost first.
-
-**Not built yet** (listed in the journeys document): per-change undo of older quick changes, a context chip in the composer for the selected part, a before-you-send estimate for attachments, a proposal diff grouped by role, and a visible on/off state for "Show them".
+With no requests yet, the tab offers three examples ("Build a small house", "Make the roof blue", "Add two more windows").
 
 ## Where the code is
 
@@ -149,14 +140,14 @@ An understood edit is applied only when the whole message is one short edit comm
 | `app/web/backend/builds.py` | Build records, version scanning, listing, `record_version()`, `ensure()`. |
 | `app/web/backend/model_versions.py` | `diff()`: what changed between two versions, from their BOMs. |
 | `app/web/backend/workspace.py` | Draft record and change counting, parts usage and the parts check, proposals. |
-| `app/web/backend/routers/builds_api.py` | `/api/builds`: list, create, rename, delete, generate, import, open editor, attached chat; `/api/generators`. |
-| `app/web/backend/routers/workspace_api.py` | `/workspace`, `/draft/*`, `/proposals/*`, `/chat/note`; `draft_describe()` is the quick path. |
-| `app/web/backend/routers/editor.py` | The editor API: open, edits, undo, redo, publish; the per-plan lock; `apply_edits()`, `replace_plan()`, `editor_publish()`. |
-| `app/web/backend/routers/editor_palette.py` | Parts palette search and the add check. |
-| `app/web/backend/chat_routing.py` | Quick or AI, follow-up detection, build-specific clarify text. |
-| `app/web/backend/editor_tools.py` | The agent's `editor_open`, `editor_state`, `editor_edit` tools and the note about edits made since it last looked. |
+| `app/web/backend/routers/builds_api.py` | `/api/builds`: list, create, rename, delete, import; `/api/generators`. |
+| `app/web/backend/routers/workspace_api.py` | `/workspace`, `/draft/*`, `/proposals/*`; `draft_describe()` handles quick changes. |
+| `app/web/backend/routers/editor.py` | The editor API: read, edits, undo, redo; the per-plan lock; `open_session()`, `apply_edits()`, `replace_plan()`, `save_version()`. |
+| `app/web/backend/routers/editor_palette.py` | Parts palette search. |
+| `app/web/backend/chat_routing.py` | Follow-up detection, build-specific clarify text. |
 | `app/web/backend/build_worker.py` | `get_editor_worker()`: a resident toolkit process just for edits, so edits never queue behind a long build. |
-| `app/web/backend/tools.py` | `t_publish_model()` and `_propose()` (publish becomes a version or a proposal). |
+| `app/web/backend/tools.py` | `save_version()` and `propose()`. |
+| `app/web/backend/mcp_server.py` | `read_build`, `edit_build`, `propose_model`: the same draft and proposals for a coding agent. |
 | `ldraw_tools/editor.py`, `ldraw_tools/commands/editor.py` | The operations, history, rebuild, and `plan_delta()` for small answers. |
 | `ldraw_tools/fastsnap.py`, `ldraw_tools/connectivity.py` | Snapping. |
 | `app/web/frontend/src/components/workspace/`, `src/workspace/` | The workspace UI and its state. |
@@ -166,25 +157,22 @@ An understood edit is applied only when the whole message is one short edit comm
 
 ### API
 
-All routes are under `/api/builds/{id}` where `id` is the build slug. The editor routes take a `space` (`builds` for a build, `chats` for a plain chat): `/api/{space}/{id}/editor...`.
+All routes are under `/api/builds/{id}` where `id` is the build slug.
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /workspace` | Everything the page needs: build summary, versions with parts check and geometry check, draft, generator source, proposals, attached chat id, `chat_mode`, `agent_chat`. |
+| `GET /workspace` | Everything the page needs: build summary, versions with parts check and geometry check, draft, generator source, proposals. |
 | `POST /draft/open {version?, force?}` | Resume the draft, or start one from a version. Returns 409 with the change count if that would drop unsaved changes, unless `force`. |
 | `POST /draft/save` | Save as the next version. 409 when there is nothing to save. |
 | `POST /draft/discard` | Throw away the draft and restart it from its base version. |
 | `POST /draft/regenerate {generator, params}` | New generated base into the draft, one undo step. |
-| `POST /draft/describe {text, previous_text?, quick?, selection?, persist?}` | The quick path described above. Answers `route: "agent"` and applies nothing when the AI is engaged, unless `quick: true`. |
+| `POST /draft/describe {text, previous_text?, selection?, persist?}` | A quick change, as described above. |
 | `GET /draft/parts-check` | The draft against all parts lists, minus what built sets and reservations hold. |
-| `POST /chat/note {text}` | A UI-only line in the chat (for example "Cancelled. Nothing was spent."), not sent to the AI. |
-| `GET /proposals`, `POST /proposals/{pid}/accept`, `POST /proposals/{pid}/discard`, `GET /proposals/{pid}.mpd` | Proposal list, keep, discard, and the file for read-only preview. |
-| `GET /api/{space}/{id}/editor` | The editor view: plan, revision, undo and redo depth, preview MPD, parts table. Starts the editor worker and warms the part geometry. |
-| `POST /api/{space}/{id}/editor/edits {edits, base_revision, delta}` | Apply a batch. A stale `base_revision` is a 409 with the current revision. |
-| `POST .../editor/undo`, `.../redo` | Step back or forward. |
-| `POST .../editor/publish` | Save the preview as a version. |
-| `GET .../editor/palette?query=&colour=&inventory_only=` | Palette search: substring match on code and description, every word must appear. |
-| `POST .../editor/palette/check {part, colour, quantity}` | Whether adding is allowed under the chat's parts steering. |
+| `POST /proposals/{pid}/accept`, `POST /proposals/{pid}/discard`, `GET /proposals/{pid}.mpd` | Keep, discard, and the file for read-only preview. |
+| `GET /editor` | The editor view: plan, revision, undo and redo depth, preview MPD, parts table. Starts the editor worker and warms the part geometry. |
+| `POST /editor/edits {edits, base_revision, delta}` | Apply a batch. A stale `base_revision` is a 409 with the current revision. |
+| `POST /editor/undo`, `POST /editor/redo` | Step back or forward. |
+| `GET /editor/palette?query=&colour=&inventory_only=` | Palette search: substring match on code and description, every word must appear. |
 
 ### How an edit travels
 
@@ -194,21 +182,20 @@ All routes are under `/api/builds/{id}` where `id` is the build slug. The editor
 4. With `delta`, the answer lists only the changed plan entries (`splices`), the new revision, the depths and the parts table; the canvas patches itself (`EditorCore.applyDelta`). Without it, or when the plan's shape changed, the whole view is sent.
 5. The canvas posts `obd:changed`; the workspace refreshes the draft counter after 250 ms and the parts check after 800 ms.
 
-Adds are queued in order and slide to their snapped place when the server answers; a refused add is removed with the reason (`obd:error`). If the plan changed elsewhere (the AI, another tab), the 409 makes the canvas re-read.
+Adds are queued in order and slide to their snapped place when the server answers; a refused add is removed with the reason (`obd:error`). If the plan changed elsewhere (a coding agent, another tab), the 409 makes the canvas re-read.
 
 The plan JSON is the source of truth; the MPD is rebuilt from it. On a 1,124-part model the resident worker took a move from about 3.5 s to 105-200 ms and undo from about 4 s to 25-32 ms (`docs/plans/done/build-workspace/editor-performance.md`).
 
-### Parts steering
+### Owned parts
 
-When the person has parts lists, the build uses mode `prefer`: parts they lack are marked and counted as missing in the parts check, but never refused. "Available" is owned minus what the draft uses and what built sets and reservations hold (`workspace.available_parts()`). Details: [parts-and-collection.md](parts-and-collection.md).
+When the person has parts lists, parts they lack are marked and counted as missing in the parts check, but never refused. "Available" is owned minus what the draft uses and what built sets and reservations hold (`workspace.available_parts()`). Details: [parts-and-collection.md](parts-and-collection.md).
 
 ## Changing it
 
-- **Add an editor operation.** Define it in `ldraw_tools/editor.py` (validation, the inverse for history, and `PUBLIC_OPS`), cover it in `plan_delta()` in `ldraw_tools/commands/editor.py` if it changes entries in a new way, update the allowed list in the `editor_edit` schema in `app/web/backend/editor_tools.py`, and send it from `editor-core.js`.
+- **Add an editor operation.** Define it in `ldraw_tools/editor.py` (validation, the inverse for history, and `PUBLIC_OPS`), cover it in `plan_delta()` in `ldraw_tools/commands/editor.py` if it changes entries in a new way, name it in the docstring of `edit_build` in `app/web/backend/mcp_server.py` so coding agents know it, and send it from `editor-core.js`.
 - **Add a tool or shortcut.** Add the key to `TOOL_KEYS` or the keyboard handler in `app/web/viewer/editor.js`, a row in the help panel in `editor.html`, the button in `ToolRail.tsx`, and the row in the table above. Keep `Tool` in `src/workspace/types.ts` in step.
 - **Add a workspace panel.** Add a tab in `Workspace.tsx` and a `Tab` value in `useWorkspace.ts`; put the logic in the hook, not the component.
-- **Add a chat route or reply type.** Return it from `fast_path.describe()` (see [request-lifecycle.md](request-lifecycle.md)), keep the fields in `_persist_turn()`'s `keep` list, extend `FastPathTurn` in `src/api.ts`, and render it in `ChatPanel.tsx` (`fast()` for the transcript, `tray` for what waits).
-- **Change when the AI is "engaged".** Only `chat_routing.state()` decides it; the frontend just follows `chat_mode`. Update `tests/test_chat_routing.py` with the change.
+- **Add a route or reply type.** Return it from `fast_path.describe()` (see [request-lifecycle.md](request-lifecycle.md)), keep the fields in `_persist_turn()`'s `keep` list, extend `Describe` in `src/api.ts`, and render it in `RequestPanel.tsx`.
 - **Change how versions are numbered or found.** `builds.group_versions()` and `builds.next_version()`; everything else reads from them.
 - Keep the draft rules: one draft per build, edits are never lost silently (confirm before anything replaces unsaved changes, as `draft/open` and Regenerate do), and every large change is one undo step.
 
@@ -217,20 +204,19 @@ When the person has parts lists, the build uses mode `prefer`: parts they lack a
 | What | Command |
 |---|---|
 | Builds, drafts, proposals, workspace API | `cd app/web/backend && pytest -q tests/test_builds.py tests/test_workspace.py tests/test_editor_builds.py` |
-| Editor API, delta answers, palette, agent tools | `pytest -q tests/test_editor_api.py tests/test_editor_delta.py tests/test_editor_palette.py tests/test_editor_agent.py` (same folder) |
-| Quick or AI routing and fast path | `pytest -q tests/test_chat_routing.py tests/test_fast_path.py` |
+| Editor API, delta answers, palette | `pytest -q tests/test_editor_api.py tests/test_editor_delta.py tests/test_editor_palette.py` (same folder) |
+| Quick changes | `pytest -q tests/test_fast_path.py tests/test_workspace.py` |
 | Editor operations and snapping (toolkit) | `uv run pytest tests/test_editor.py tests/test_editor_delta.py tests/test_editor_performance.py` from the repo root |
 | Canvas maths | `cd app/web/viewer-deps && npm ci && npm run test:core` (`test/editor-core.test.mjs`, `test/editor-add.test.mjs`) |
-| Canvas in a browser | `npm run test:editor`, `npm run test:canvas` in `app/web/viewer-deps` |
-| Whole workspace journey | `app/web/viewer-deps/test/workspace.e2e.mjs` against a throwaway app; setup commands are in the file header |
+| Canvas in a browser | `npm run test:canvas` in `app/web/viewer-deps` |
 
 Backend tests need LeoCAD and the LDraw library, so they run inside the container (`pip install -r requirements-dev.txt` first); see [operations.md](operations.md).
 
 ## Related
 
 - [frontend.md](frontend.md): app structure, the `obd:*` message protocol, styling.
-- [request-lifecycle.md](request-lifecycle.md): the quick path, `needs_ai`, and how a chat message is handled.
-- [ai-agent.md](ai-agent.md): the agent, its tools and proposals.
+- [request-lifecycle.md](request-lifecycle.md): how a typed request is handled.
+- [agents-over-mcp.md](agents-over-mcp.md): the tools coding agents use, and proposals.
 - [parts-and-collection.md](parts-and-collection.md): owned parts, reservations and the parts check.
 - [data-and-storage.md](data-and-storage.md): where builds, drafts and versions live on disk.
-- `docs/plans/done/build-workspace/CONTRACT.md`, `docs/plans/done/build-workspace/editor-performance.md`, `docs/ux/editor-chat-journeys.md`.
+- `docs/plans/done/build-workspace/CONTRACT.md`, `docs/plans/done/build-workspace/editor-performance.md`.

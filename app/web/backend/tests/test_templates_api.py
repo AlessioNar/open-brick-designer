@@ -33,8 +33,10 @@ def client():
 
 def truck_build(client, title="Red flatbed"):
     slug = client.post("/api/builds", json={"title": title}).json()["id"]
-    made = client.post(f"/api/builds/{slug}/generate", json={"generator": "template:flatbed-truck", "params": {}})
+    made = client.post(f"/api/builds/{slug}/draft/regenerate", json={"generator": "template:flatbed-truck", "params": {}})
     assert made.status_code == 200, made.text
+    saved = client.post(f"/api/builds/{slug}/draft/save")
+    assert saved.status_code == 200, saved.text
     return slug
 
 
@@ -101,9 +103,9 @@ def test_from_a_build_to_a_template_offered_next_to_the_generators(client):
 
     # the next build can start from it, and the build records it for "Change settings"
     other = client.post("/api/builds", json={"title": "Another"}).json()["id"]
-    made = client.post(f"/api/builds/{other}/generate", json={"generator": f"template:{template_id}", "params": {"colour_body": "blue"}})
+    made = client.post(f"/api/builds/{other}/draft/regenerate", json={"generator": f"template:{template_id}", "params": {"colour_body": "blue"}})
     assert made.status_code == 200, made.text
-    assert made.json()["generator"] == f"template:{template_id}"
+    assert made.json()["generator"]["id"] == f"template:{template_id}"
     assert client.get(f"/api/builds/{slug}/template/jobs/{job}/files/../result.json").status_code in (404, 422)
 
     # the bridge hands the decision engine the new template too

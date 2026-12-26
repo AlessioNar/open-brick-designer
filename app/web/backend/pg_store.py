@@ -24,7 +24,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 import db
-from db.models import Build, Chat, Message, ModelRecord, WorkerStep
+from db.models import Build, Chat, Message, ModelRecord
 from store import BUILD_PREFIX, ChatStore
 
 CHAT_FIELDS = ("title", "llm_model_id", "options", "build_id")
@@ -77,25 +77,6 @@ def part_count(path: Path) -> Optional[int]:
         return sum(workspace.part_usage(path.read_text(encoding="utf-8", errors="replace")).values())
     except Exception:  # noqa: BLE001 - a number for the table, never a reason to fail a save
         return None
-
-
-class PgWorkerSink:
-    """A worker's message sink in `worker_step`: the same contract as agent_loop.FileSink."""
-
-    def __init__(self, chat_id: str, worker_id: str):
-        self.chat_id, self.worker_id = chat_id, worker_id
-        self._items: list[dict] = []
-
-    def messages(self) -> list[dict]:
-        return list(self._items)
-
-    def add(self, message: dict) -> int:
-        record = {"id": len(self._items) + 1, **message}
-        with db.session_scope() as session:
-            session.add(WorkerStep(chat_id=self.chat_id, worker_id=self.worker_id, seq=record["id"], body=jsonb(record),
-                                   created_at=to_dt(time.time())))
-        self._items.append(record)
-        return record["id"]
 
 
 class PgChatStore(ChatStore):
@@ -183,23 +164,6 @@ class PgChatStore(ChatStore):
             raise ValueError(f"invalid chat id {chat_id!r}")
         with db.session_scope() as session:
             return list(session.scalars(select(Message.body).where(Message.chat_id == chat_id).order_by(Message.id)))
-
-    # --- workers -------------------------------------------------------------
-
-    def worker_sink(self, chat_id: str, worker_id: str):
-        if self.is_build(chat_id):
-            return super().worker_sink(chat_id, worker_id)
-        return PgWorkerSink(chat_id, worker_id)
-
-    def worker_messages(self, chat_id: str, worker_id: str) -> Optional[list[dict]]:
-        if self.is_build(chat_id):
-            return super().worker_messages(chat_id, worker_id)
-        with db.session_scope() as session:
-            rows = list(session.scalars(select(WorkerStep.body).where(WorkerStep.chat_id == chat_id, WorkerStep.worker_id == worker_id)
-                                        .order_by(WorkerStep.seq)))
-        return rows or None
-
-    # --- models the chat (or the build) produced -------------------------------
 
     def file_value(self, path: Path) -> str:
         """The `file` column: relative to the data folder (generated/x-v1.mpd), the absolute path if it lies outside."""

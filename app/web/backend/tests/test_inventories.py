@@ -1,10 +1,9 @@
-"""Parts inventories: storage, REST API, toolkit import and the per-chat parts options.
+"""Parts inventories: storage, REST API, toolkit import.
 
 Imports run the real toolkit CLI as a subprocess. The interpreter comes from
 LDRAW_NOVA_TOOLKIT_PYTHON (default: the toolkit venv); those tests skip when it cannot import
 ldraw_tools. Tests that need the LDraw library skip without LDRAW_DIR.
 """
-import asyncio
 import json
 import os
 import subprocess
@@ -13,11 +12,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-import agent
 import inventories
-import llm_config
-import model_catalog
-import run_state
 import sandbox
 import settings
 import toolkit
@@ -398,113 +393,6 @@ def test_toolkit_environment_points_at_the_inventory_folder(monkeypatch, tmp_pat
 def test_inventory_folder_is_never_served(client, stocked):
     assert "inventories" not in settings.WEB_DIRS
     assert client.get("/files/inventories/box.json").status_code == 404
-
-
-# --- chat options -----------------------------------------------------------------------
-
-ENTRY = {"litellm_params": {"model": "openai/gpt-6-luna", "api_key": "sk-x"}}
-
-
-def options(**given):
-    return model_catalog.validate_options(ENTRY, given)
-
-
-def test_parts_options_default_off():
-    value = options()
-    assert value["parts_mode"] == "off" and value["inventory_ids"] == []
-    assert inventories.parts_options(value) == ("off", [])
-    assert inventories.parts_options(None) == ("off", [])
-    assert inventories.parts_options({"parts_mode": "bogus", "inventory_ids": ["a"]}) == ("off", [])
-
-
-def test_parts_options_accepted(stocked):
-    put("two", [("3001", 4, 1)])
-    value = options(parts_mode="only", inventory_ids=["box", "two", "box"])
-    assert (value["parts_mode"], value["inventory_ids"]) == ("only", ["box", "two"])         # de-duplicated, ordered
-    assert inventories.parts_options(value) == ("only", ["box", "two"])
-    assert options(parts_mode="prefer", inventory_ids=["box"])["parts_mode"] == "prefer"
-    assert options(parts_mode=None, inventory_ids=None)["parts_mode"] == "off"
-
-
-@pytest.mark.parametrize("given, message", [
-    ({"parts_mode": "always"}, "Unknown parts mode"),
-    ({"parts_mode": 3}, "Unknown parts mode"),
-    ({"parts_mode": "prefer"}, "at least one inventory"),
-    ({"parts_mode": "only", "inventory_ids": []}, "at least one inventory"),
-    ({"parts_mode": "prefer", "inventory_ids": "box"}, "list of inventory ids"),
-    ({"parts_mode": "prefer", "inventory_ids": [1]}, "list of inventory ids"),
-    ({"inventory_ids": {"box": 1}}, "list of inventory ids"),
-    ({"parts_mode": "prefer", "inventory_ids": ["box", "ghost"]}, "'ghost' no longer exists"),
-    ({"parts_mode": "prefer", "inventory_ids": ["../etc"]}, "Invalid inventory id"),
-    ({"inventory_ids": ["Bad Id"]}, "Invalid inventory id"),
-    ({"parts_mode": "prefer", "inventory_ids": [f"inv-{i}" for i in range(21)]}, "at most 20"),
-])
-def test_parts_options_errors(stocked, given, message):
-    with pytest.raises(ValueError, match=message):
-        options(**given)
-
-
-def test_twenty_inventories_are_allowed():
-    ids = [f"inv-{i}" for i in range(20)]
-    for i in ids:
-        put(i, [("3001", 4, 1)])
-    assert options(parts_mode="prefer", inventory_ids=ids)["inventory_ids"] == ids
-
-
-def test_unknown_ids_are_dropped_when_off(stocked):
-    assert options(parts_mode="off", inventory_ids=["box", "ghost"])["inventory_ids"] == ["box"]
-
-
-def post_message(client, chat_id, **opts):
-    return client.post(f"/api/chats/{chat_id}/messages", json={"text": "build", "llm_model_id": opts.pop("model"), "options": opts})
-
-
-@pytest.fixture
-def model_id():
-    return llm_config.create({"model_name": "fake", "litellm_params": {"model": "openai/gpt-6-luna", "api_key": "sk-x"},
-                              "capabilities": {"tools": True, "vision": True}})["id"]
-
-
-def test_message_with_bad_parts_options_is_400(client, stocked, model_id, store):
-    chat = store.create_chat()
-    for opts, message in [({"parts_mode": "sometimes"}, "Unknown parts mode"),
-                          ({"parts_mode": "only"}, "at least one inventory"),
-                          ({"parts_mode": "prefer", "inventory_ids": ["ghost"]}, "'ghost' no longer exists")]:
-        r = post_message(client, chat["id"], model=model_id, **opts)
-        assert r.status_code == 400 and message in r.json()["detail"]
-    assert store.messages(chat["id"]) == []                                  # nothing started or recorded
-
-
-def test_turn_persists_and_delivers_parts_options(stocked, model_id, store, monkeypatch):
-    seen = {}
-
-    async def noop(self_store, run, entry):
-        seen["options"] = run.options
-    monkeypatch.setattr(agent, "_run_turn", noop)
-    chat = store.create_chat()
-
-    async def go():
-        await agent.start_turn(store, chat["id"], "hi", model_id, {"parts_mode": "only", "inventory_ids": ["box"]})
-        await run_state._runs[chat["id"]].task
-    asyncio.run(go())
-    assert inventories.parts_options(seen["options"]) == ("only", ["box"])
-    saved = store.get_chat(chat["id"])["options"]
-    assert (saved["parts_mode"], saved["inventory_ids"]) == ("only", ["box"])
-    # The chat as the UI reloads it carries the same options.
-    with TestClient(app) as c:
-        assert c.get(f"/api/chats/{chat['id']}").json()["chat"]["options"]["inventory_ids"] == ["box"]
-
-
-def test_turn_after_inventory_deleted_is_rejected_cleanly(stocked, model_id, store, monkeypatch):
-    chat = store.create_chat()
-    store.update_chat(chat["id"], options={"parts_mode": "prefer", "inventory_ids": ["box"]})
-    inventories.delete("box")
-
-    async def go():
-        await agent.start_turn(store, chat["id"], "hi", model_id, store.get_chat(chat["id"])["options"])
-    with pytest.raises(ValueError, match="'box' no longer exists"):
-        asyncio.run(go())
-    assert store.messages(chat["id"]) == []
 
 
 # --- Brickit Pileometer exports ---------------------------------------------------

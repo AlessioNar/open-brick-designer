@@ -92,14 +92,6 @@ def record_describe(text: str, decision: dict, *, spec: Optional[dict], started:
                   usage_event_id=usage_event_id, fields={k: v for k, v in fields.items() if v is not None})
 
 
-def record_estimate(text: str, guess: dict, *, spec: Optional[dict], current: Optional[dict] = None) -> Optional[int]:
-    """The composer's rules-only estimate (no model call): `guess` is what fast_path.rules_guess returns."""
-    return record("estimate", text, route=guess.get("route"), decided_by="rules",
-                  generator=guess.get("generator") or (current or {}).get("generator"), spec=spec,
-                  latency_ms=guess.get("took_ms"), build_kind="generator" if current else None,
-                  fields={"confidence": guess.get("confidence")})
-
-
 def prune(days: int = RETENTION_DAYS) -> int:
     """Delete rows older than `days`. Returns how many went (0 when the database is unavailable)."""
     cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)

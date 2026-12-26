@@ -17,17 +17,16 @@ There is no code formatter. Ruff is lint only.
 
 | Suite | Where | How to run | Needs |
 |---|---|---|---|
-| Backend | `app/web/backend/tests/` (about 70 files) | Inside the container: `docker compose exec ldraw-nova-app bash -c "pip install -q --break-system-packages -r /app/web/backend/requirements-dev.txt && cd /app/web/backend && pytest -q"` | The image (LeoCAD, the LDraw library, indexes) |
+| Backend | `app/web/backend/tests/` (about 40 files) | Inside the container: `docker compose exec ldraw-nova-app bash -c "pip install -q --break-system-packages -r /app/web/backend/requirements-dev.txt && cd /app/web/backend && pytest -q"` | The image (LeoCAD, the LDraw library, indexes) |
 | Toolkit | `tests/` (about 45 files) | `uv run pytest -q` at the repo root, or in the image as CI does (below) | The LDraw library for most files (`tests/conftest.py`) |
 | Ontology | a subset of `tests/` plus the `tools/*.py --check` scripts | See the `ontology` job below; runs without the LDraw library | `pip install -e ".[ontology,test]"` |
-| Viewer and editor in a browser | `app/web/viewer-deps/test/` (Playwright) | `npm test`, `npm run test:editor`, `npm run test:canvas` in `app/web/viewer-deps`, against a throwaway container | A running app |
+| Viewer and canvas in a browser | `app/web/viewer-deps/test/` (Playwright) | `npm test`, `npm run test:canvas` in `app/web/viewer-deps`, against a throwaway container | A running app |
 | Editor core | `app/web/viewer-deps/test/editor-core.test.mjs` | `npm run test:core` | Node only |
-| Workspace end to end | `app/web/viewer-deps/test/workspace.e2e.mjs` | By hand, against a throwaway container | A running app with data |
 | Understanding model eval | `app/web/backend/understand_eval.py` with `understand_golden.json` | See [Request lifecycle](request-lifecycle.md) | An LLM key; costs a little |
 
 How the backend tests isolate themselves (`app/web/backend/tests/conftest.py`): before any app module is imported, `/data` and `/config` are redirected to a temporary folder (`LDRAW_NOVA_DATA_DIR`, `LDRAW_NOVA_WEB_CONFIG_DIR`), and the storage is forced to JSON files. To run the suite against PostgreSQL instead, set `LDRAW_NOVA_TEST_STORAGE=postgres` and `LDRAW_NOVA_TEST_DATABASE_URL`; tests marked `files_only` then skip.
 
-Never point tests at the running `ldraw-nova-app` container or its volumes. Use a throwaway container and, for live LLM tests, a small budget.
+Never point tests at the running `ldraw-nova-app` container or its volumes. Use a throwaway container.
 
 ## CI jobs
 

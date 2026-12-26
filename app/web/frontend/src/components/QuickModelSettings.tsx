@@ -43,7 +43,7 @@ export default function QuickModelSettings() {
   const pick = (model: string) => run(async () => {
     const env = PROVIDERS.find(p => p.id === providerOf(model))?.env;
     const entry = llms.find(m => modelOf(m) === model)
-      ?? await api.createLlm({ model_name: catalog.find(c => c.model === model)?.name ?? model, litellm_params: { model, api_key: `os.environ/${env}` } });
+      ?? await api.createLlm({ model, name: catalog.find(c => c.model === model)?.name ?? model, api_key: `os.environ/${env}` });
     await api.setQuickModel(entry.id);
   });
   const test = async () => { const r = await api.testProvider(provider!.id); return { ok: r.ok, text: (r.ok ? r.message : r.error) ?? "" }; };

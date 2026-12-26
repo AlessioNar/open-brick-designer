@@ -67,9 +67,9 @@ export const api = {
   models: () => request<{ models: ModelFile[]; pending: number }>("/api/models"),
   deleteModel: (filename: string) => request<{ deleted: string[] }>(`/api/models/${encodeURIComponent(filename)}`, { method: "DELETE" }),
 
-  llmModels: () => request<{ models: LlmEntry[]; default_id: string | null; understanding_id?: string | null }>("/api/llm-models"),
-  setQuickModel: (id: string) => request<{ understanding_id: string | null }>("/api/llm-understanding/default", { method: "PUT", body: json({ id }) }),
-  createLlm: (entry: { model_name: string; litellm_params: Record<string, unknown> }) => request<LlmEntry>("/api/llm-models", { method: "POST", body: json(entry) }),
+  llmModels: () => request<{ models: LlmEntry[]; current_id: string | null }>("/api/llm-models"),
+  setQuickModel: (id: string) => request<{ current_id: string }>("/api/llm-models/current", { method: "PUT", body: json({ id }) }),
+  createLlm: (entry: { model: string; name: string; api_key: string }) => request<LlmEntry>("/api/llm-models", { method: "POST", body: json(entry) }),
   providerKeys: () => request<{ keys: Record<string, boolean>; rejected: string[] }>("/api/llm-providers/keys"),
   testProvider: (p: string) => request<{ ok: boolean; status?: string; message?: string; error?: string }>(`/api/llm-providers/${encodeURIComponent(p)}/test`, { method: "POST" }),
 };
@@ -392,14 +392,12 @@ export type GeneratorEntry = {
 };
 export type GeneratorList = { generators: GeneratorEntry[]; colours: { name: string; code: number }[] };
 
-/** What /api/describe (the fast path's decision engine, docs/plans/done/phase2/fast-path.md) answers. A 404 means the
- *  engine is not installed: the Describe box then offers only the AI. */
-export type DescribeEstimate = { eur_low?: number; eur_high?: number; minutes_low?: number; minutes_high?: number; basis?: string };
+/** What the fast path (docs/system/request-lifecycle.md) decided about a request. */
 export type Describe = {
-  route: "generator" | "edit" | "needs_ai" | "clarify" | "agent";
+  route: "generator" | "edit" | "needs_ai" | "clarify";
   generator?: string; title?: string; params?: Record<string, unknown>; notes?: string[];
   changes?: { param: string; label: string; from: unknown; to: unknown }[]; history?: "undo" | "revert";
-  question?: string; reason?: string; estimate?: DescribeEstimate; understanding_cost_eur?: number | null;
+  question?: string; reason?: string; understanding_cost_eur?: number | null;
 };
 
 const buildBase = (id: string) => `/api/builds/${encodeURIComponent(id)}`;

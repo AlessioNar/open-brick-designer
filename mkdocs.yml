@@ -18,7 +18,7 @@ nav:
       - Building models:
           - Generators, grammar and templates: system/generators-and-grammar.md
           - Toolkit and CLI: system/toolkit.md
-          - AI agent: system/ai-agent.md
+          - Coding agents over MCP: system/agents-over-mcp.md
           - Jev and search: system/jev-and-search.md
       - Parts and sets:
           - My Parts: system/parts-and-collection.md
@@ -36,7 +36,6 @@ nav:
   - Plans: plans/README.md
   - SPARQL cookbook: ontology/SPARQL.md
   - UX:
-      - Editor chat journeys: ux/editor-chat-journeys.md
 
 theme:
   name: material

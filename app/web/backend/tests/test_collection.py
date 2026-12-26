@@ -20,7 +20,6 @@ import inventories
 import part_images
 import set_images
 import part_info
-import parts_steering
 import quick_add
 import sandbox
 import set_catalog
@@ -28,7 +27,6 @@ import settings
 import toolkit
 import workspace
 from main import app
-from routers import editor_palette
 
 REPO = Path(__file__).resolve().parents[4]
 
@@ -336,17 +334,8 @@ def test_palette_parts_check_and_steering_aggregate_every_source_exactly(client)
     owned, signature = workspace.owned_parts()
     assert owned == {("3001", 4): 10, ("3003", 1): 2}                              # loose + a + pile's exact row, no review pieces
     assert workspace.check({("3001", 4): 12}, owned, signature) == {"owned": 10, "needed": 12, "missing": [{"part": "3001", "colour": 4, "need": 12, "have": 10}]}
-    loaded = [parts_steering.load_inventory(i) for i in ("a", "loose", "pile")]
-    assert editor_palette.owned_map(loaded) == {("3001", 4): 10, ("3003", 1): 2}
     collection.apply_ops("pile", [{"op": "review_resolve", "id": "r1", "colour": 320}])
     assert workspace.owned_parts()[0][("3001", 320)] == 6                          # resolved pieces count
-
-
-def test_loose_parts_can_steer_a_chat():
-    collection.apply_ops("loose", [add("3001", 4, 3)])
-    options = {"parts_mode": "prefer", "inventory_ids": ["loose"]}
-    inventories.validate_parts_options(options)
-    assert parts_steering.load_inventory("loose").rows == [("3001", 4, 3)]
 
 
 # --- sets ------------------------------------------------------------------------
@@ -716,16 +705,12 @@ def test_replace_refuses_sources_that_are_not_imports(client, cli):
     assert client.post(f"/api/collection/imports/{q['preview_id']}/commit", json={"replace": "missing"}).status_code == 404
 
 
-def test_chats_that_use_a_source_keep_working_after_a_replace_import(client, cli):
+def test_a_source_keeps_its_id_after_a_replace_import(client, cli):
     p = preview(client, "Bin", RB)
     client.post(f"/api/collection/imports/{p['preview_id']}/commit", json={})
-    options = {"parts_mode": "only", "inventory_ids": ["bin"]}
-    inventories.validate_parts_options(options)
     q = preview(client, "Bin", RB2)
     client.post(f"/api/collection/imports/{q['preview_id']}/commit", json={"replace": "bin"})
-    again = {"parts_mode": "only", "inventory_ids": ["bin"]}
-    inventories.validate_parts_options(again)                                          # the id still exists
-    assert sorted(parts_steering.load_inventory("bin").rows) == [("3001", 4, 7), ("3003", 1, 2), ("3020", 15, 6)]
+    assert sorted(collection_store.exact_rows("bin")[1]) == [("3001", 4, 7), ("3003", 1, 2), ("3020", 15, 6)]
     # the bug this fixes: delete then re-upload used to give the same id back only by luck of the name; now replace never deletes
     assert (settings.INVENTORIES_DIR / "bin.json").exists()
 

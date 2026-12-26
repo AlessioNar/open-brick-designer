@@ -1,5 +1,5 @@
 """The build workspace API: one draft per build (its editor session), versions, regenerate, describe, parts check and
-AI proposals. Contract: docs/plans/done/build-workspace/CONTRACT.md.
+proposals from coding agents. Contract: docs/plans/done/build-workspace/CONTRACT.md.
 
 The draft is the build's editor session in space `builds` (routers/editor.py); draft.json beside it remembers which
 version it started on and at which revision, so "changes" = revision - base_revision.
@@ -31,8 +31,8 @@ import workspace
 from store import get_store
 from .builds_api import GenerateRequest, _check, _first_error, _worker, attached_chat
 from .common import not_found
-from .editor import (EditorPublish, EditorRevision, MAX_PLAN_BYTES, _session, _view, _write_build_meta, _build_meta,
-                     apply_role_edit, editor_publish, editor_undo, open_session, replace_plan)
+from .editor import (EMPTY_PLAN, EditorRevision, MAX_PLAN_BYTES, _lock as editor_lock, _session, _view, _write_build_meta, _build_meta,
+                     apply_role_edit, editor_undo, open_session, replace_plan, save_version)
 
 router = APIRouter()
 
@@ -46,12 +46,7 @@ class Describe(BaseModel):
     text: str = Field(max_length=understand.MAX_REQUEST_CHARS * 2)
     previous_text: Optional[str] = Field(default=None, max_length=understand.MAX_REQUEST_CHARS * 2)   # "again", "a bit less"
     persist: bool = True            # write the turn into the build's chat (one saved history per build)
-    quick: bool = False             # the person chose "Quick change instead" for this message while the AI is engaged
     selection: list[str] = Field(default_factory=list, max_length=500)   # ids of the pieces selected on the canvas ("paint this red")
-
-
-class Note(BaseModel):
-    text: str = Field(max_length=500)
 
 
 class Conflict(Exception):
@@ -95,7 +90,7 @@ async def _start(store, slug: str, version: Optional[int]) -> dict:
     work.mkdir(parents=True, exist_ok=True)
     sandbox.give_to_agent(work)
     if version is None:
-        view = await open_session(store, key, name=slug, replace=replace, empty=True)
+        view = await open_session(store, key, name=slug, replace=replace, plan=EMPTY_PLAN)
         base_file = None
     else:
         model = _version_file(slug, version)
@@ -115,6 +110,12 @@ async def _start(store, slug: str, version: Optional[int]) -> dict:
 
 
 async def _open(store, slug: str, version: Optional[int], force: bool) -> dict:
+    """One opening at a time per build: the page and a first request may both need the draft that is not there yet."""
+    async with editor_lock(f"open:{store.build_key(slug)}"):
+        return await _open_locked(store, slug, version, force)
+
+
+async def _open_locked(store, slug: str, version: Optional[int], force: bool) -> dict:
     """Resume the draft, or start one. Raises Conflict when starting elsewhere would drop changes."""
     builds.ensure(store, slug)
     key = store.build_key(slug)
@@ -229,14 +230,6 @@ def build_context(store, slug: str, record: dict, selection: Optional[list] = No
             "current": ({"generator": current["id"], "params": current["params"]} if current else None)}
 
 
-def hint_context(build_id: str) -> tuple[Optional[dict], dict]:
-    """(current, context) for GET /api/describe/estimate: the same view of the build the decision will have."""
-    store = get_store()
-    record = _check(store, build_id)
-    context = build_context(store, build_id, record)
-    return context.pop("current"), context
-
-
 EXPLICIT_REGENERATE = re.compile(r"^(?:please )?(?:regenerate|re-generate|rebuild|start over|start again|reset)(?: (?:it|the model|the build|from the settings|from scratch))?[.!]?$", re.I)
 CONFIRM = {"yes, change them", "yes, start over", "just pick for me", "yes", "yes please", "ok", "do it", "go ahead"}
 
@@ -252,7 +245,7 @@ async def _role_edit(store, build_id: str, decision: dict, selection: list, forc
     await _ensure_draft(store, build_id)
     key = store.build_key(build_id)
     if decision.get("history"):
-        view = await editor_undo("builds", build_id, EditorRevision(delta=True))
+        view = await editor_undo(build_id, EditorRevision(delta=True))
         return {**decision, "role_edits": None, "draft": _draft(store, build_id), "delta": view if view.get("delta") else None}
     spec = {"edits": decision["role_edits"], "selection": selection, "force": force}
     done = await apply_role_edit(store, key, spec)
@@ -289,12 +282,9 @@ async def workspace_get(build_id: str):
     stored = _record(store, build_id)
     if stored is not None:
         draft = workspace.draft_summary(stored, _view(store, key))
-    attached = [c for c in index.chats_of(build_id) if c.get("build_id") == build_id]
-    mode = _chat_state(store, build_id)
     summary = builds.summary(store, build_id, record, index, builds.group_versions())
     return {"build": summary, "versions": rows, "draft": draft, "generator": _generator(record),
-            "proposals": workspace.list_proposals(store, build_id), "chat_id": attached[0]["id"] if attached else None,
-            "chat_mode": mode["mode"], "agent_chat": mode["has_agent"]}
+            "proposals": workspace.list_proposals(store, build_id)}
 
 
 # --- the draft ------------------------------------------------------------------------------------------------------
@@ -322,7 +312,7 @@ async def draft_save(build_id: str):
     if not _draft(store, build_id)["changes"]:
         return JSONResponse({"detail": "The draft has no changes to save", "changes": 0}, status_code=409)
     _, diverged = _live_source(store, build_id, builds.get(store, build_id) or {})
-    saved = await editor_publish("builds", build_id, EditorPublish())
+    saved = await save_version(store, build_id)
     source = (builds.get(store, build_id) or {}).get("source") or {}
     if diverged and source.get("generator"):          # the saved version carries edits the settings no longer describe
         builds.update(store, build_id, source={**source, "diverged": True})
@@ -391,46 +381,28 @@ STARTERS = ["a small house", "a small red car", "a tree"]
 TWEAKS = ["make the roof red", "make the walls blue"]            # rules-understood, so the chip works without a model
 
 
-def _chat_state(store, build_id: str) -> dict:
-    """Who answers the next message (chat_routing.state) from the build's saved chat; nothing is created."""
-    index = builds.Index(store)
-    attached = [c for c in index.chats_of(build_id) if c.get("build_id") == build_id]
-    if not attached:
-        return chat_routing.state([])
-    chat = attached[0]
-    return chat_routing.state(store.messages(chat["id"]), bool(chat.get("running")))
-
-
 def _spoken(decision: dict) -> str:
-    """The assistant's reply as plain text: what the chat shows compactly and what the agent reads as its own earlier turn."""
+    """The answer as plain text, for the build's saved history."""
     route = decision.get("route")
-    if route in ("generator", "edit"):
-        what = [f"{c.get('label')}: {c.get('from')} -> {c.get('to')}" for c in decision.get("changes") or []]
-        if route == "generator":
-            what = [f"Built {decision.get('title') or decision.get('generator')} from the generator"]
-        if decision.get("history"):
-            what = [f"Went back one step ({decision['history']})"]
-        text = "[Quick change made by the app's free fast path, not by you; the draft on the canvas changed accordingly] Applied to the draft (free): " + ("; ".join(what) or "no visible change") + "."
-        return text + (" Notes: " + "; ".join(decision["notes"]) + "." if decision.get("notes") else "")
     if route == "clarify":
-        return "[Quick-change helper, not the AI; nothing changed] " + str(decision.get("question") or "Can you say a little more?")
-    est = decision.get("estimate") or {}
-    text = f"This needs the AI ({decision.get('reason') or 'no rule fits'})"
-    if est.get("eur_low") is not None:
-        text += f", about EUR {est['eur_low']:g}-{est.get('eur_high', est['eur_low']):g}"
-    spec = json.dumps(decision.get("spec") or {}, separators=(",", ":"), ensure_ascii=False)[:900]
-    return text + f". Waiting for the person to confirm. The app's reading of the request (spec): {spec}"
+        return str(decision.get("question") or "Can you say a little more?")
+    if route == "needs_ai":
+        return f"This is for a coding agent ({decision.get('reason') or 'no rule fits'})."
+    if decision.get("history"):
+        return f"Went back one step ({decision['history']})."
+    if route == "generator":
+        return f"Built {decision.get('title') or decision.get('generator')} from the generator."
+    return "; ".join(f"{c.get('label')}: {c.get('from')} -> {c.get('to')}" for c in decision.get("changes") or []) or "No visible change."
 
 
-def _persist_turn(store, build_id: str, text: str, decision: dict, took_ms: float) -> str:
+def _persist_turn(store, build_id: str, text: str, decision: dict, took_ms: float) -> None:
     chat = attached_chat(store, build_id)
     store.add_message(chat["id"], {"role": "user", "content": text, "_fast_path": {"by": "person"}})   # a quick-change turn
-    keep = ("route", "title", "generator", "changes", "notes", "history", "question", "choices", "reason", "estimate", "spec",
-            "understood_by", "replaced_manual_edits", "pending", "highlight", "preset", "closest", "final", "parts_offer")
+    keep = ("route", "title", "generator", "changes", "notes", "history", "question", "choices", "reason", "spec",
+            "understood_by", "replaced_manual_edits", "pending", "highlight", "preset", "closest", "final")
     meta = {k: decision[k] for k in keep if decision.get(k) is not None}
     meta.update(cost_eur=0.0, took_ms=round(took_ms))
     store.add_message(chat["id"], {"role": "assistant", "content": _spoken(decision), "_fast_path": meta})
-    return chat["id"]
 
 
 def _last_user_text(store, build_id: str) -> Optional[str]:
@@ -461,10 +433,6 @@ async def draft_describe(build_id: str, body: Describe):
         current = None
     previous = body.previous_text if body.previous_text is not None else (_last_user_text(store, build_id) if body.persist else context["previous"])
     context["previous"] = previous
-    mode = _chat_state(store, build_id)
-    if mode["mode"] == "ai" and not body.quick:      # the agent is engaged: it gets the message, nothing is applied or saved here
-        return {"route": "agent", "chat_mode": "ai", "reason": "The AI is working on this build with you",
-                "draft": _draft(store, build_id) if _record(store, build_id) is not None else None}
     entry = next((e for e in (registry or {}).get("entries", []) if current and e["id"] == current["generator"]), None)
     typed = understand._key(body.text)
     messages = _chat_messages(store, build_id)
@@ -489,7 +457,7 @@ async def draft_describe(build_id: str, body: Describe):
                         "choices": STARTERS, "final": True}
     else:
         shortcut = fast_path._rules_spec(body.text, current, context, previous)[0]
-        if not shortcut and not chat_routing.whole_edit_command(body.text) and chat_routing.is_continuation(body.text, mode["agent_text"]):
+        if not shortcut and not chat_routing.whole_edit_command(body.text) and chat_routing.is_continuation(body.text):
             decision = {"route": "clarify", "generic": True}          # a reply or follow-up, not a command: never a colour/size guess
         else:
             decision = await fast_path.describe(body.text, current=current, build_id=build_id, previous_text=previous, context=context)
@@ -497,7 +465,7 @@ async def draft_describe(build_id: str, body: Describe):
         title = record.get("title") or build_id
         draft_now = _draft(store, build_id) if _record(store, build_id) is not None else None
         decision = {**decision, **chat_routing.contextual_clarify(
-            title=title, entry=entry, params=(current or {}).get("params"), has_agent=mode["has_agent"],
+            title=title, entry=entry, params=(current or {}).get("params"),
             empty=not current and not builds.versions(build_id) and not (draft_now or {}).get("changes"))}
     if decision.get("route") == "clarify" and not decision.get("choices") and not decision.get("generic") and not decision.get("final"):
         decision["choices"] = TWEAKS if (current or context["has_model"]) else STARTERS
@@ -515,21 +483,10 @@ async def draft_describe(build_id: str, body: Describe):
         answer = {**decision, "replaced_manual_edits": done["replaced_manual_edits"], "draft": done["draft"]}
     else:
         answer = {**decision, "draft": _draft(store, build_id) if _record(store, build_id) is not None else None}
-    answer["chat_mode"] = "quick"
     if body.persist:
-        answer["chat_id"] = _persist_turn(store, build_id, body.text, answer, (time.monotonic() - started) * 1000)
+        _persist_turn(store, build_id, body.text, answer, (time.monotonic() - started) * 1000)
         answer["took_ms"] = round((time.monotonic() - started) * 1000)
     return answer
-
-
-@router.post("/api/builds/{build_id}/chat/note")
-async def chat_note(build_id: str, body: Note):
-    """A line in the build's chat that is for the person only (e.g. "Cancelled. Nothing was spent."): not sent to the AI."""
-    store = get_store()
-    _check(store, build_id)
-    chat = attached_chat(store, build_id)
-    store.add_message(chat["id"], {"role": "assistant", "_ui_only": True, "_notice": True, "content": body.text})
-    return {"chat_id": chat["id"]}
 
 
 @router.get("/api/builds/{build_id}/draft/parts-check")
@@ -549,13 +506,6 @@ async def draft_parts_check(build_id: str):
 def _proposal(store, slug: str, pid: str) -> Path:
     _check(store, slug)
     return workspace.proposal_file(store, slug, pid) or not_found("no such proposal")
-
-
-@router.get("/api/builds/{build_id}/proposals")
-async def proposals_list(build_id: str):
-    store = get_store()
-    _check(store, build_id)
-    return {"proposals": workspace.list_proposals(store, build_id)}
 
 
 @router.post("/api/builds/{build_id}/proposals/{pid}/accept")

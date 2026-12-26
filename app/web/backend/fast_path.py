@@ -3,17 +3,14 @@
     understand (rules shortcut, else ONE cheap structured call)  ->  route a spec.v1 to a generator  ->  validate and clamp
 
 Nothing here builds. The result tells the caller (the build page) which deterministic generator to run with which
-parameters, or that the paid AI build is needed, together with an estimate so the person can be asked before any
-money is spent. Parameters are checked against the generators' JSON schemas (generator_bridge) and out-of-range values
-are clamped with a note, the way the generators do it themselves. `rules_guess()` is the no-LLM, millisecond-fast
-variant the composer calls while typing.
+parameters, or that the request is one for the person's coding agent. Parameters are checked against the generators' JSON schemas (generator_bridge) and out-of-range values
+are clamped with a note, the way the generators do it themselves.
 """
 from __future__ import annotations
 
 import asyncio
 import copy
 import re
-import statistics
 import time
 from typing import Any, Optional
 
@@ -21,19 +18,8 @@ import generator_bridge
 import request_log
 import settings
 import understand
-import usage
 import chat_routing
-import parts_phrase
-from store import get_store
 
-# Seconds a generator takes in the resident worker (build + checks + preview), from the proposal's measurements.
-SECONDS = {"house": 15, "building": 15, "starfighter": 20, "arcade-bay": 10, "street-lantern": 10}
-DEFAULT_SECONDS = 20
-DEFAULT_ESTIMATE = {"eur_low": 1.0, "eur_high": 2.0, "minutes_low": 15, "minutes_high": 30}   # proposal: EUR 1.5-2, 24-35 min
-MIN_HISTORY = 3
-HISTORY_TTL_S = 60
-# Families a generator exists for when the registry is not loaded yet (the estimate endpoint never waits for it).
-STATIC_FAMILIES = {"car", "van", "truck", "motorcycle", "boat", "aircraft", "spaceship", "house", "building", "train", "furniture"}
 GENERIC_KINDS = {"model", "vehicle", "building", "thing", "object", "toy"}
 SIZE_PARAMS = ("length", "wingspan", "width", "depth", "trunk_courses")
 HEIGHT_PARAMS = ("courses", "trunk_courses", "leg_courses", "back_courses", "shelves")      # what "taller" changes
@@ -49,7 +35,6 @@ FEATURE_WORDS = {"door": "door", "window": "windows", "windows": "windows", "por
                  "wagon": "wagons", "wagons": "wagons", "carriage": "wagons", "carriages": "wagons"}
 # scale word -> share of the way from the default to the maximum (negative: from the default to the minimum)
 SCALE_SHARE = {"micro": -1.0, "mini": -0.5, "small": 0.0, "medium": 0.3, "large": 0.7}
-BIG_CHANGE = 0.30          # a size change above this share of the current value replaces the model rather than tweaks it
 _DROP = object()
 
 
@@ -480,7 +465,7 @@ def _route_role_edit(spec: dict, context: dict, confidence: float) -> dict:
     if not edits and not history:
         return _needs_ai(spec, "; ".join(notes[:2]) or "that is more than a recolour or a removal")
     out = {"route": "edit", "role_edits": edits, "changes": shown, "notes": notes, "confidence": round(confidence, 2),
-           "cost_eur": 0.0, "seconds_estimate": 1}
+           "cost_eur": 0.0}
     if history:
         out["history"] = history
     return out
@@ -524,12 +509,6 @@ def _leaves(patch: dict, prefix: tuple = ()) -> list[tuple[tuple, Any]]:
     return out
 
 
-def _dig(config: dict, path: tuple) -> Any:
-    for key in path:
-        config = config.get(key) if isinstance(config, dict) else None
-    return config
-
-
 def grammar_edit(entry: dict, current: dict, patch: dict, confidence: float = 1.0) -> dict:
     """An edit decision for a grammar config patch (what nl.apply_text understood) applied over the building's params."""
     params = copy.deepcopy(current.get("params") or {})
@@ -549,7 +528,7 @@ def grammar_edit(entry: dict, current: dict, patch: dict, confidence: float = 1.
             changes.append({"param": ".".join(path), "label": " ".join(path).replace("_", " "), "from": before, "to": value})
     params, notes = clamp(entry, params)
     return {"route": "edit", "generator": entry["id"], "params": params, "changes": changes, "notes": notes,
-            "confidence": round(confidence, 2), "cost_eur": 0.0, "seconds_estimate": SECONDS.get(entry["id"], DEFAULT_SECONDS)}
+            "confidence": round(confidence, 2), "cost_eur": 0.0}
 
 
 async def grammar_decision(text: str, current: Optional[dict]) -> Optional[dict]:
@@ -578,50 +557,6 @@ def _merge(base: dict, extra: dict) -> dict:
 
 # ---------------------------------------------------------------- history: the cost and time of real AI builds
 
-_history: dict = {"at": -1e9, "stats": None}
-
-
-def history_stats(force: bool = False) -> Optional[dict]:
-    """Median and quartiles of the latest turn's cost (EUR) and duration of finished chats. None below MIN_HISTORY chats.
-
-    Same population as the composer's step estimate (BuildHeader.estimateSteps): finished chats, latest turn.
-    Read from the chat files at most once a minute.
-    """
-    now = time.monotonic()
-    if not force and now - _history["at"] < HISTORY_TTL_S:
-        return _history["stats"]
-    import run_state
-    store, costs, minutes = get_store(), [], []
-    for chat in store.list_chats():
-        if run_state.is_running(chat["id"]):
-            continue
-        stats = usage.turn_stats(store.messages(chat["id"]))
-        if stats["turn_steps"] and stats["request_cost_eur"] > 0 and stats["duration_s"]:
-            costs.append(stats["request_cost_eur"])
-            minutes.append(stats["duration_s"] / 60)
-    _history.update(at=now, stats=summarise(costs, minutes))
-    return _history["stats"]
-
-
-def _quartiles(values: list[float]) -> list[float]:
-    return statistics.quantiles(values, n=4, method="inclusive") if len(values) > 1 else [values[0]] * 3
-
-
-def summarise(costs: list[float], minutes: list[float]) -> Optional[dict]:
-    if len(costs) < MIN_HISTORY:
-        return None
-    (c1, c2, c3), (m1, m2, m3) = _quartiles(costs), _quartiles(minutes)
-    return {"chats": len(costs), "eur_low": round(c1, 2), "eur_median": round(c2, 2), "eur_high": round(c3, 2),
-            "minutes_low": round(m1), "minutes_median": round(m2), "minutes_high": round(m3)}
-
-
-def ai_estimate() -> dict:
-    stats = history_stats()
-    if stats is None:
-        return {**DEFAULT_ESTIMATE, "basis": "default"}
-    return {**{k: stats[k] for k in DEFAULT_ESTIMATE}, "eur_median": stats["eur_median"], "minutes_median": stats["minutes_median"],
-            "basis": f"quartiles of {stats['chats']} finished chats"}
-
 
 # ---------------------------------------------------------------- routing
 
@@ -636,12 +571,12 @@ def _clarify(spec: dict) -> dict:
 
 
 def _needs_ai(spec: dict, reason: str) -> dict:
-    return {"route": "needs_ai", "spec": spec, "reason": reason, "estimate": ai_estimate()}
+    return {"route": "needs_ai", "spec": spec, "reason": reason}
 
 
 def _generator_route(entry: dict, params: dict, notes: list[str], confidence: float) -> dict:
     return {"route": "generator", "generator": entry["id"], "title": entry["title"], "params": params, "notes": notes,
-            "confidence": round(confidence, 2), "cost_eur": 0.0, "seconds_estimate": SECONDS.get(entry["id"], DEFAULT_SECONDS)}
+            "confidence": round(confidence, 2), "cost_eur": 0.0}
 
 
 def route(spec: dict, current: Optional[dict] = None, confidence: float = 0.7, context: Optional[dict] = None) -> dict:
@@ -695,9 +630,7 @@ def _route_edit(spec: dict, current: Optional[dict], confidence: float, context:
         carried = {k: v for k, v in (current.get("params") or {}).items()
                    if entry["params"]["properties"].get(k, {}).get("x-colour") and k in target["params"]["properties"]}
         params, notes = clamp(target, carried)
-        out = _generator_route(target, params, notes, confidence)
-        out["preview"] = {"reasons": [f"replaces the {entry['title']} with the {target['title']}"], "summary": f"{entry['title']} to {target['title']}"}
-        return out
+        return _generator_route(target, params, notes, confidence)
     base, _ = clamp(entry, current.get("params"))
     params, changes, notes, history = edit_params(entry, base, edits)
     if not changes and not history:
@@ -705,31 +638,10 @@ def _route_edit(spec: dict, current: Optional[dict], confidence: float, context:
             return _needs_ai(spec, "; ".join(notes[:2]))
         return {"route": "clarify", "generic": True, "question": "That already matches the current build. What would you like to change?"}
     out = {"route": "edit", "generator": entry["id"], "params": params, "changes": changes, "notes": notes,
-           "confidence": round(confidence, 2), "cost_eur": 0.0, "seconds_estimate": SECONDS.get(entry["id"], DEFAULT_SECONDS)}
+           "confidence": round(confidence, 2), "cost_eur": 0.0}
     if history:
         out["history"] = history
-    elif preview := _preview(base, changes, bool(current.get("manual_edits"))):
-        out["preview"] = preview
     return out
-
-
-def _preview(base: dict, changes: list[dict], manual_edits: bool) -> Optional[dict]:
-    """Why a change should be shown as a proposal before it is applied, or None for a small change (applied, with Undo).
-
-    Big: a size parameter moves by more than BIG_CHANGE, or the draft carries manual edits that a regenerate would replace.
-    """
-    reasons = []
-    for change in changes:
-        old, new = base.get(change["param"]), change["to"]
-        if change["param"] in (*SIZE_PARAMS, "courses") and isinstance(old, (int, float)) and isinstance(new, (int, float)) \
-                and old and abs(new - old) / abs(old) > BIG_CHANGE:
-            reasons.append(f"{change['label']} changes by {abs(new - old) / abs(old):.0%}")
-    if manual_edits and changes:
-        reasons.append("the draft has manual edits that this change replaces")
-    if not reasons:
-        return None
-    summary = ", ".join(f"{c['label']} {c['from']} to {c['to']}" for c in changes[:4])
-    return {"reasons": reasons, "summary": summary}
 
 
 # ---------------------------------------------------------------- rules-only guess (the composer hint)
@@ -752,15 +664,6 @@ def _rules_spec(text: str, current: Optional[dict], context: Optional[dict], pre
     return spec, bool(spec)
 
 
-def _guess_spec(text: str, current: Optional[dict], context: Optional[dict] = None, previous: Optional[str] = None) -> tuple[dict, bool]:
-    """(spec, certain) from rules alone: exact patterns first (certain), then the keyword reading."""
-    spec, certain = _rules_spec(text, current, context, previous)
-    if spec:
-        return spec, certain
-    spec_now = _current_spec(current) or (_model_spec() if (context or {}).get("has_model") else None)
-    return _with_kind(understand.heuristic_spec(text, spec_now), text), False
-
-
 def _with_kind(spec: dict, text: str) -> dict:
     """The keyword reading knows only the family; the word that gave it is the kind ("helicopter" is no jet)."""
     if spec.get("intent") == "new_model" and not (spec.get("subject") or {}).get("kind"):
@@ -769,49 +672,6 @@ def _with_kind(spec: dict, text: str) -> dict:
         if found:
             spec["subject"]["kind"] = found.group(0).strip()
     return spec
-
-
-def rules_guess(text: str, current: Optional[dict] = None, context: Optional[dict] = None) -> dict:
-    """Free and fast (no model call, no registry dump, cached chat history): the likely route and a hint line.
-
-    Same rules and the same build context (live generator source, role edits on other builds) as the decision, so the
-    hint and the answer agree whenever no model is needed. confidence is 1.0 for exact patterns.
-    """
-    started = time.monotonic()
-    text = (text or "").strip()[: understand.MAX_REQUEST_CHARS]
-    if len(text) < 3:
-        return {"route": "clarify", "confidence": 0.0, "decided_by": "rules", "hint": ""}
-    previous = (context or {}).get("previous")
-    spec, certain = _guess_spec(text, current, context, previous)
-    if _entries():
-        decision = route(spec, current, context=context)
-    else:                                                                   # registry not loaded yet: families alone
-        family = (spec.get("subject") or {}).get("family")
-        if spec.get("intent") == "new_model" and family in STATIC_FAMILIES:
-            decision = {"route": "generator", "seconds_estimate": DEFAULT_SECONDS}
-        elif spec.get("intent") == "edit":
-            decision = {"route": "edit", "seconds_estimate": 1}
-        else:
-            decision = _needs_ai(spec, "no generator for this") if spec.get("intent") == "new_model" and (certain or family != "other") else _clarify(spec)
-    kind = decision["route"]
-    if certain:
-        confidence = 1.0
-    elif kind == "generator":
-        confidence = min(0.8, 0.5 + 0.1 * sum(bool(spec.get(k)) for k in ("colours", "size")))
-    else:
-        confidence = 0.4 if (spec.get("subject") or {}).get("family", "other") != "other" else 0.3
-    out = {"route": kind, "confidence": round(confidence, 2), "decided_by": "rules", "hint": ""}
-    if kind in ("generator", "edit"):
-        seconds = 1 if kind == "edit" else decision.get("seconds_estimate", DEFAULT_SECONDS)
-        what = "; ".join(f"{c['label']}: {c.get('from') if c.get('from') is not None else '…'} → {c.get('to')}" for c in decision.get("changes") or [])
-        out.update(generator=decision.get("generator"), cost_eur=0.0, seconds_estimate=seconds,
-                   hint=f"Fast path: free, ~{seconds} s" + (f" · {what}" if what else ""))
-    elif kind == "needs_ai":
-        est = decision["estimate"]
-        out.update(estimate=est, hint=f"AI build: ~€{est['eur_low']:g}–{est['eur_high']:g}, ~{est['minutes_low']}–{est['minutes_high']} min")
-    out["took_ms"] = round((time.monotonic() - started) * 1000, 1)
-    request_log.record_estimate(text, out, spec=spec, current=current)
-    return out
 
 
 # ---------------------------------------------------------------- the decision (one cheap call at most)
@@ -875,7 +735,7 @@ def context_text(current: Optional[dict], context: Optional[dict]) -> str:
 
 
 async def describe(text: str, *, current: Optional[dict] = None, build_id: Optional[str] = None,
-                   previous_text: Optional[str] = None, llm_id: Optional[str] = None, context: Optional[dict] = None) -> dict:
+                   previous_text: Optional[str] = None, context: Optional[dict] = None) -> dict:
     """Understand the request (rules first, else one structured call) and route it. See docs/plans/done/phase2/fast-path.md.
 
     `context` (optional): has_model, parts, roles, diverged, selection, last (the last change), turns (last turns as text).
@@ -883,14 +743,8 @@ async def describe(text: str, *, current: Optional[dict] = None, build_id: Optio
     started = time.monotonic()
     await generator_bridge.ensure()
     context = context or {}
-    if offered := parts_phrase.offer(text):
-        offered.update(understanding_cost_eur=0.0, understood_by="rules", understanding_model=None)
-        if build_id:
-            offered["build_id"] = build_id
-        await asyncio.to_thread(request_log.record_describe, text, offered, spec=None, started=started, current=current)
-        return offered
     if not current and not context.get("has_model") and (steps := split_steps(text)):
-        combined = await _describe_steps(*steps, build_id=build_id, llm_id=llm_id)
+        combined = await _describe_steps(*steps, build_id=build_id)
         if combined:
             return combined
     role_build = bool(context.get("has_model")) and not current
@@ -908,7 +762,7 @@ async def describe(text: str, *, current: Optional[dict] = None, build_id: Optio
             await asyncio.to_thread(request_log.record_describe, text, grammar, spec=None, started=started, current=current)
             return grammar
         if not understand.rules_shortcut(text, current_spec, previous_text):
-            params = await understand.model_params(llm_id)
+            params = understand.model_params()
         result = await understand.understand(text, current_spec=current_spec, previous_text=previous_text, params=params,
                                              context=context_text(current, context))
     spec = _with_kind(result.spec or {}, text) if result.source == "rules_fallback" else result.spec or {}

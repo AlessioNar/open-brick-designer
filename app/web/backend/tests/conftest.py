@@ -26,28 +26,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))          # repo roo
 
 import pytest  # noqa: E402
 
+import builds  # noqa: E402
 import settings  # noqa: E402
 import tools  # noqa: E402
 from store import ChatStore, get_store  # noqa: E402
-
-
-@pytest.fixture(autouse=True)
-def offline_model_details(monkeypatch):
-    """Unit tests never depend on live catalogues or send provider credentials."""
-    import model_discovery
-    async def unavailable(*args, **kwargs):
-        raise RuntimeError("Catalogue offline in tests")
-    monkeypatch.setattr(model_discovery, "_fetch_json", unavailable)
-
-
-@pytest.fixture(autouse=True)
-def legacy_layout(monkeypatch):
-    """The prompt layout most tests were written for: tail in the system turn, plain `ephemeral` markers, full
-    guides, no masking. The new defaults (test_token_savings.py) opt back in by undoing this."""
-    monkeypatch.setattr(settings, "TAIL_AFTER_HISTORY", False)
-    monkeypatch.setattr(settings, "CACHE_TTL", "5m")
-    monkeypatch.setattr(settings, "LEAN_PROMPT", "off")
-    monkeypatch.setenv("LDRAW_NOVA_MASK_OLD_TOOL_OUTPUT", "0")
 
 
 @pytest.fixture
@@ -92,12 +74,30 @@ def store() -> ChatStore:
 
 @pytest.fixture
 def ctx():
-    """A tool context on a fresh chat of the shared store."""
+    """The work folder of a fresh build."""
     # Match /data's traversable ancestors while /config remains private.
     os.chmod(settings.DATA_DIR.parent, 0o755)
     store = get_store()
-    chat = store.create_chat()
-    return tools.ToolContext(chat["id"], store, lambda *_: None)
+    slug, _ = builds.create(store, "ctx build", None)
+    return tools.ToolContext(store.build_key(slug), store)
+
+
+@pytest.fixture
+def open_plan():
+    """Open a build's draft on a plan (default: the toolkit's one-brick skeleton, entry "base") and return the view."""
+    import functools
+    from routers import editor
+
+    def go(client, build, plan=None, **options):
+        store = get_store()
+        return client.portal.call(functools.partial(editor.open_session, store, store.build_key(build), plan=plan, **options))
+    return go
+
+
+@pytest.fixture
+def build():
+    """A fresh build with no versions."""
+    return builds.create(get_store(), "test build", None)[0]
 
 
 # ---------------------------------------------------------------- PostgreSQL (optional)

@@ -63,46 +63,6 @@ class NeedsMapping(InventoryError):
         self.info = info
 
 
-# --- per-chat options --------------------------------------------------------
-
-def parts_options(options: dict | None) -> tuple[str, list[str]]:
-    """(mode, inventory ids) of validated turn options. The ids are [] when the mode is "off"."""
-    options = options or {}
-    mode = options.get("parts_mode")
-    if mode not in ("prefer", "only"):
-        return "off", []
-    ids = options.get("inventory_ids")
-    return mode, [i for i in ids if isinstance(i, str)] if isinstance(ids, list) else []
-
-
-def validate_parts_options(value: dict) -> None:
-    """Checks and normalises parts_mode / inventory_ids of a turn's options in place; raises ValueError."""
-    mode, ids = value.get("parts_mode", "off"), value.get("inventory_ids", [])
-    if mode is None:
-        mode = "off"
-    if mode not in PARTS_MODES:
-        raise ValueError("Unknown parts mode (expected off, prefer or only)")
-    if ids is None:
-        ids = []
-    if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
-        raise ValueError("inventory_ids must be a list of inventory ids")
-    ids = list(dict.fromkeys(ids))
-    if len(ids) > MAX_IDS:
-        raise ValueError(f"Choose at most {MAX_IDS} inventories")
-    bad = [i for i in ids if not valid_id(i)]
-    if bad:
-        raise ValueError(f"Invalid inventory id {bad[0][:60]!r}")
-    if mode == "off":
-        ids = [i for i in ids if exists(i)]     # a deleted inventory is only a problem when it is needed
-    else:
-        if not ids:
-            raise ValueError(f"Choose at least one inventory to use parts mode {mode}")
-        missing = [i for i in ids if not exists(i)]
-        if missing:
-            raise ValueError(f"Inventory {missing[0]!r} no longer exists; choose another one")
-    value["parts_mode"], value["inventory_ids"] = mode, ids
-
-
 # --- storage -----------------------------------------------------------------
 
 def valid_id(inventory_id: Any) -> bool:

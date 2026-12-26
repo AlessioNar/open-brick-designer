@@ -245,14 +245,13 @@ def proposals_dir(store, slug: str) -> Path:
     return store.builds_dir / slug / "proposals"
 
 
-def create_proposal(store, slug: str, mpd_text: str, chat_id: Optional[str], base_text: str = "",
-                    cost_eur: float = 0.0, warnings: Optional[list] = None) -> dict:
+def create_proposal(store, slug: str, mpd_text: str, base_text: str = "", warnings: Optional[list] = None) -> dict:
     folder = proposals_dir(store, slug)
     folder.mkdir(parents=True, exist_ok=True)
     pid = secrets.token_hex(6)
     (folder / f"{pid}.mpd").write_text(mpd_text, encoding="utf-8")
     record = {"id": pid, "created_at": time.time(), "summary": diff_summary(base_text, mpd_text),
-              "cost_eur": round(cost_eur, 4), "chat_id": chat_id, **({"warnings": warnings} if warnings else {})}
+              "cost_eur": 0.0, "chat_id": None, **({"warnings": warnings} if warnings else {})}
     if store.pg:
         import pg_builds
         try:

@@ -1,11 +1,9 @@
 <!doctype html>
 <!--
-  LDraw 3D editor: the viewer's scene (ldbi, three.js r139) with picking and a move/rotate gizmo.
-  Usage: /viewer/editor.html?chat=<chat id>   (or ?build=<slug>, or ?space=chats|builds&id=<id>)
-  Embedded in the build workspace: ?space=builds&id=<slug>&embed=1&mode=edit|view|player&theme=dark|light, driven by
-  window.postMessage (obd:command in, obd:* out; docs/plans/done/build-workspace/CONTRACT.md).
-  The plan lives on the server (task 02's /api/chats/<id>/editor endpoints); this page sends an edit
-  when a drag ends and shows the model the backend rebuilt. viewer.html stays read-only.
+  The 3D canvas of the build workspace: the viewer's scene (ldbi, three.js r139) with picking and a move/rotate gizmo.
+  /viewer/editor.html?id=<build id>&mode=edit|view|player&theme=dark|light, driven by window.postMessage
+  (obd:command in, obd:* out; docs/plans/done/build-workspace/CONTRACT.md). The draft lives on the server
+  (/api/builds/<id>/editor): this page sends an edit when a drag ends and shows what the backend rebuilt.
 -->
 <html lang="en">
 <head>
@@ -17,28 +15,6 @@
 <link rel="stylesheet" href="editor.css">
 </head>
 <body>
-<div id="bar">
-  <a class="obd-logo" href="/" title="Open Brick Designer: home" aria-label="Open Brick Designer, home"><svg viewBox="3 7 26 19" fill="none" aria-hidden="true"><path fill="currentColor" d="M15.2 11.5H12.5v-2.3a.7.7 0 0 0-.7-.7H6.2a.7.7 0 0 0-.7.7v2.3H4.5A1.5 1.5 0 0 0 3 13v10.5A1.5 1.5 0 0 0 4.5 25h10.7z"/><path stroke="currentColor" stroke-width="1.6" stroke-dasharray="2.6 1.9" stroke-linecap="round" d="M17.6 12.3h2.7V9.3h5.4v3h1.8a.9.9 0 0 1 .9.9v10.1a.9.9 0 0 1-.9.9h-9.9"/></svg></a>
-  <span id="title"><strong id="file">LDraw Editor</strong><span id="parts"></span></span>
-  <span class="segmented editing" role="group" aria-label="Tool">
-    <button data-tool="select" aria-pressed="false" title="Click a part to select it, Shift-click to add more">Select</button>
-    <button data-tool="move" aria-pressed="true" title="Drag an arrow to move the selection (snaps to studs and plates, hold Alt for free)">Move</button>
-    <button data-tool="rotate" aria-pressed="false" title="Drag a ring to turn the selection (15 degree steps, hold Alt for free)">Rotate</button>
-  </span>
-  <span class="editing">
-    <button id="undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
-    <button id="redo" title="Redo (Ctrl+Shift+Z)" disabled>Redo</button>
-    <button id="delete" title="Delete the selected parts (Delete)" disabled>Delete</button>
-    <button id="widen" title="Select the sub-model this part belongs to, so a drag moves the whole group (G)" disabled>Group</button>
-    <button id="publish" title="Publish the model as it is now" disabled>Publish</button>
-  </span>
-  <button id="open-other" class="editing"title="Open another plan from this chat's folder instead of the current model" disabled>Open plan…</button>
-  <a id="chat-link" target="_top" hidden title="Back to this chat">Back to the chat</a>
-  <button id="help-button" class="icon" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
-  <button id="home" class="icon" title="Reset view" aria-label="Reset view" disabled>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V5a2 2 0 0 1 2-2h4v2H5v4zm12-6h4a2 2 0 0 1 2 2v4h-2V5h-4zM3 15h2v4h4v2H5a2 2 0 0 1-2-2zm16 0h2v4a2 2 0 0 1-2 2h-4v-2h4zM12 8.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7z"/></svg>
-  </button>
-</div>
 <div id="stage" tabindex="0" aria-label="3D model editor"></div>
 <div id="player-stage" hidden>
   <canvas id="player-canvas"></canvas>
@@ -52,12 +28,6 @@
 </div>
 <div id="marquee" hidden></div>
 <div id="snap" role="status" hidden></div>
-<div id="start" hidden>
-  <p id="start-text">This chat has no model to edit yet.</p>
-  <ul id="plans"></ul>
-  <button id="start-button">Start a new model</button>
-  <button id="start-cancel" hidden>Cancel</button>
-</div>
 <div id="help" role="dialog" aria-label="Keyboard shortcuts" hidden>
   <div id="help-head"><strong>Keyboard shortcuts</strong><button id="help-close" class="icon" aria-label="Close">&times;</button></div>
   <dl>
@@ -78,7 +48,6 @@
     <dt>?</dt><dd>This list</dd>
   </dl>
 </div>
-<div id="desktop-note" hidden>Editing needs a desktop browser with a mouse. You can still look around.</div>
 <div id="status" role="status">Loading…</div>
 
 <script src="vendor/ldbi/js/three.min.js"></script>

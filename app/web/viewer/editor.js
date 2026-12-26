@@ -18,18 +18,11 @@
   const { params, statusSetter } = ViewerCommon;
   const Core = EditorCore;
   const LIB = '/ldraw';
-  const embed = params.get('embed') === '1';        // inside the build workspace: no toolbar, no panels, just the canvas
-  const spaceParam = params.get('space'), idParam = params.get('id');
-  const buildId = params.get('build') || (spaceParam === 'builds' ? idParam : null);   // a build in My Builds (no chat), else a chat
-  const chatId = buildId || (spaceParam === 'chats' ? idParam : null) || params.get('chat');
-  const apiBase = buildId ? `/api/builds/${encodeURIComponent(buildId)}` : `/api/chats/${encodeURIComponent(chatId || '')}`;
+  const buildId = params.get('id');                 // the build whose draft is on the canvas
   const stage = document.getElementById('stage');
   const status = document.getElementById('status');
   const setStatus = statusSetter(status);
   const $ = id => document.getElementById(id);
-  const buttons = { undo: $('undo'), redo: $('redo'), del: $('delete'), widen: $('widen'), publish: $('publish'), home: $('home') };
-  const toolButtons = document.querySelectorAll('button[data-tool]');
-  document.body.classList.toggle('embed', embed);
 
   // ---- the parent page --------------------------------------------------------------------------
 
@@ -44,27 +37,13 @@
     post({ type: 'obd:error', message: String(message) });
   }
 
-  if (!chatId) { fail('No chat given: add ?chat=<chat id> (or ?space=builds&id=<slug>)'); return; }
-  const chatLink = $('chat-link');
-  chatLink.href = buildId ? `/build/${encodeURIComponent(buildId)}` : `/chat/${encodeURIComponent(chatId)}`;
-  if (buildId) chatLink.textContent = 'Back to the build';
-  if (buildId) $('open-other').hidden = true;
-  chatLink.hidden = false;
+  if (!buildId) { fail('No build given: add ?id=<build id>'); return; }
   if (!WEBGL.isWebGLAvailable()) { fail('WebGL is not available in this browser.'); return; }
-
-  const narrow = matchMedia('(max-width: 560px), (pointer: coarse)');
-  // The workspace decides what a phone may do (it sends mode=view); on its own the page keeps the old rule.
-  const deviceOk = () => embed || !narrow.matches;
-  function showDeviceNote() {
-    document.body.classList.toggle('readonly', !deviceOk() || state.readonly);
-    $('desktop-note').hidden = deviceOk();
-  }
-  narrow.addEventListener('change', () => { showDeviceNote(); refreshControls(); });
 
   // ---- API ----------------------------------------------------------------
 
   async function call(path, body, method) {
-    const response = await fetch(`${apiBase}/editor${path}`, {
+    const response = await fetch(`/api/builds/${encodeURIComponent(buildId)}/editor${path}`, {
       method: method || (body === undefined ? 'GET' : 'POST'),
       headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -133,7 +112,7 @@
   window.editorState = state;                     // read by the browser tests (which part is picked, where it is)
 
   const selecting = () => state.mode === 'edit';
-  const editing = () => state.mode === 'edit' && !state.readonly && !state.stale && deviceOk();
+  const editing = () => state.mode === 'edit' && !state.readonly && !state.stale;
 
   // ---- loading a scene --------------------------------------------------------
 
@@ -412,7 +391,6 @@
     } catch (e) {
       state.stale = true;
       state.session = session;
-      refreshControls();
       fail(`Could not draw the rebuilt model (${e.message}). Showing the last good picture; reload the page to continue.`);
       return false;
     }
@@ -488,11 +466,8 @@
   }
 
   function afterShow() {
-    const session = state.session;
     if (state.tool !== 'add' || !editing()) clearGhost();
     drawOverlay();
-    refreshControls();
-    $('file').textContent = (session && session.name) || 'manual model';
     setRestingStatus();
     if (state.mode === 'player') enterPlayer();               // the player shows a copy of the model: refresh it
   }
@@ -502,23 +477,6 @@
     if (!state.confirmed || !state.shown) return;
     await setNodes(state.confirmed.nodes);
     afterShow();
-  }
-
-  function refreshControls() {
-    const s = state.session;
-    const idle = !state.busy && editing();
-    buttons.undo.disabled = !(idle && s && s.undo_depth > 0);
-    buttons.redo.disabled = !(idle && s && s.redo_depth > 0);
-    buttons.del.disabled = !(idle && state.selected.length);
-    buttons.widen.disabled = !(idle && s && state.shown && state.selected.some(k => (state.shown.byKey.get(k) || {}).parentKey));
-    buttons.publish.disabled = !(idle && s);
-    buttons.home.disabled = !state.shown;
-    $('open-other').disabled = !(idle && s);
-    toolButtons.forEach(b => {
-      b.setAttribute('aria-pressed', String(b.dataset.tool === state.tool));
-      b.disabled = !editing();
-    });
-    showDeviceNote();
   }
 
   // ---- overlay: selection boxes, hover, the add tool's ghost, and the gizmo -----------------------
@@ -601,7 +559,6 @@
     drawHover();
     drawGround();
     scene.render();
-    postState();
     emitSelection();
   }
 
@@ -652,18 +609,6 @@
   }
 
   // ---- bridge to the page that embeds this one -------------------------------
-  // The old React editor page (palette): it needs the live plan, used rows and selection, and asks for a reload
-  // after it posts edits of its own. {source: 'ldraw-editor'} messages; kept as they were.
-  function postState() {
-    const s = state.session;
-    if (window.parent === window || !s) return;
-    const chosen = state.shown ? state.selected.map(k => state.shown.byKey.get(k)).filter(Boolean) : [];
-    window.parent.postMessage({
-      source: 'ldraw-editor', type: 'state', revision: s.revision, plan: s.plan, parts: s.parts,
-      selection: chosen.map(p => ({ id: p.entryId, position: p.localPosition, section: p.section, leaf: p.leaf, repeated: p.repeated })),
-    }, location.origin);
-  }
-
   // The build workspace: what is selected, as obd:selection (only when it changed).
   let lastSelection = '[]';
   function nameOf(p) {
@@ -1022,7 +967,6 @@
   function setSelected(keys) {
     state.selected = keys;
     drawOverlay();
-    refreshControls();
     setRestingStatus();
   }
 
@@ -1059,17 +1003,12 @@
   }
 
   function setRestingStatus() {
-    const s = state.session;
-    if (!s) return;
+    if (!state.session) return;
     const picked = state.selected.length ? ` · ${state.selected.length} selected` : '';
     const note = state.shown ? Core.describeSelection(state.shown.placements, state.selected) : '';
-    if (embed) {
-      const count = state.shown ? state.shown.leaves.length : 0;
-      const where = state.readonly ? ' · saved version, read-only' : state.tool === 'add' && state.add ? ` · adding ${state.add.part}` : state.tool === 'paint' ? ' · paint' : '';
-      setStatus(`${count.toLocaleString()} part${count === 1 ? '' : 's'}${picked}${where}${note ? ` · ${note}` : ''}`, false);
-      return;
-    }
-    setStatus(`Revision ${s.revision} · ${Core.describeParts(s.parts)}${picked}${note ? ` · ${note}` : ''}`, false);
+    const count = state.shown ? state.shown.leaves.length : 0;
+    const where = state.readonly ? ' · saved version, read-only' : state.tool === 'add' && state.add ? ` · adding ${state.add.part}` : state.tool === 'paint' ? ' · paint' : '';
+    setStatus(`${count.toLocaleString()} part${count === 1 ? '' : 's'}${picked}${where}${note ? ` · ${note}` : ''}`, false);
   }
 
   // ---- sending edits --------------------------------------------------------------
@@ -1121,7 +1060,6 @@
     if (pumping) return;
     pumping = true;
     state.busy = true;
-    refreshControls();
     setStatus('Saving…', false);
     try {
       while (queue.length) {
@@ -1160,7 +1098,6 @@
       pumping = false;
       state.busy = false;
       drawOverlay();
-      refreshControls();
       if (!status.classList.contains('error')) setRestingStatus();
     }
   }
@@ -1220,35 +1157,11 @@
     });
   }
 
-  buttons.undo.addEventListener('click', undo);
-  buttons.redo.addEventListener('click', redo);
-  buttons.del.addEventListener('click', remove);
   // One level up: the part becomes the sub-model it sits in (then gizmo drags move the whole group).
   const widen = () => {
-    if (!state.shown || buttons.widen.disabled) return;
+    if (!state.shown || state.busy || !editing()) return;
     setSelected(Core.widenSelection(state.shown.placements, state.selected));
   };
-  buttons.widen.addEventListener('click', widen);
-  buttons.home.addEventListener('click', () => state.shown && resetView(state.shown));
-  buttons.publish.addEventListener('click', async () => {
-    state.busy = true;
-    refreshControls();
-    setStatus('Publishing…', false);
-    try {
-      const result = await call('/publish', {});
-      // The chat now has a message and a card for this publish; say what was published and link to it.
-      const check = result.parts_check;
-      const checkText = check ? ` Parts check: ${check.complete ? 'all parts owned' : check.summary}` : '';
-      if (buildId) {
-        setStatus(`${result.message || `Saved as v${result.version || '?'} in My Builds`}, ${result.pieces || '?'} piece${result.pieces === 1 ? '' : 's'} (${result.file}). It is marked "edited by you".`, false);
-        chatLink.textContent = `View v${result.version || ''} in the build`;
-        return;
-      }
-      setStatus(`Published as v${result.version || '?'}, ${result.pieces || '?'} piece${result.pieces === 1 ? '' : 's'}.${checkText} It is in the chat as "edited by you".`, false);
-      if (result.chat_url) { chatLink.href = result.chat_url; chatLink.textContent = `View v${result.version || ''} in the chat`; }
-    } catch (e) { setStatus(`Could not publish: ${e.message}`, true); }
-    finally { state.busy = false; refreshControls(); }
-  });
 
   function setTool(tool) {
     const changed = tool !== state.tool;
@@ -1257,10 +1170,8 @@
     if (tool !== 'add') clearGhost();
     state.lastClick = null;
     drawOverlay();
-    refreshControls();
     setRestingStatus();
   }
-  toolButtons.forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
 
   // ---- keyboard helpers: camera-relative nudging, select all, copy and paste, the shortcut list ---------------
 
@@ -1320,8 +1231,6 @@
   const helpPanel = $('help');
   function toggleHelp(show = helpPanel.hidden) { helpPanel.hidden = !show; }
   $('help-close').addEventListener('click', () => toggleHelp(false));
-  const helpButton = $('help-button');
-  if (helpButton) helpButton.addEventListener('click', () => toggleHelp());
 
   // ---- keyboard -------------------------------------------------------------------------------
   // V M R B P: tools. Delete: delete. Ctrl+Z, Ctrl+Shift+Z (or Ctrl+Y): undo, redo. Ctrl+A: select all. Ctrl+C, V, D:
@@ -1383,13 +1292,11 @@
       const session = await call('');
       if ((!force && session.revision === state.session.revision) || state.busy || state.gesture || state.readonly) return;
       state.busy = true;
-      refreshControls();
-      try { await applyConfirmed(session, reframe); } finally { state.busy = false; refreshControls(); }
+      try { await applyConfirmed(session, reframe); } finally { state.busy = false; }
     } catch (e) { /* offline or no plan yet: try again at the next tick */ }
     finally { refreshing = false; }
   }
-  // Embedded, the parent says when to look (reload); on its own the page polls.
-  if (!embed) setInterval(() => { if (!document.hidden) refresh(); }, 3000);
+  // The parent says when to look (reload); coming back to the tab looks too.
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 
   // ---- viewing a saved version (read-only) ------------------------------------------------------
@@ -1409,7 +1316,6 @@
     const viewed = state.shown;
     const session = { mpd: text, plan: null, revision: null, undo_depth: 0, redo_depth: 0, name: 'saved version', parts: null };
     state.busy = true;
-    refreshControls();
     try {
       await new Promise(resolve => { queue.length = 0; resolve(); });
       const ok = await showFull(session, { reframe: false, keepOld: !parked });
@@ -1421,7 +1327,7 @@
       state.confirmed = null;
       lastSelection = '';
       afterShow();
-    } finally { state.busy = false; refreshControls(); }
+    } finally { state.busy = false; }
   }
 
   async function backToDraft() {
@@ -1538,7 +1444,6 @@
     clearGhost();
     state.hover = null;
     if (state.shown) drawOverlay();
-    refreshControls();
     if (mode !== 'player') setRestingStatus();
     if (!quiet) post({ type: 'obd:mode', mode });
   }
@@ -1605,8 +1510,6 @@
     if (!Core.trustedMessage(e, location.origin, window.parent)) return;
     const d = e.data;
     if (d.type === 'obd:command') handleCommand(d);
-    else if (d.type === 'reload') refresh(true, true);   // the palette added a part: frame the whole model
-    else if (d.type === 'ping') postState();
   });
 
   addEventListener('resize', () => state.shown && state.shown.scene.onChange());
@@ -1614,58 +1517,12 @@
 
   // ---- start ------------------------------------------------------------------------------
 
-  // The start panel: the plans the chat's folder holds (what the agent built) to open, or a new one-brick model.
-  // With a model already open ("Open plan...") the choice replaces it; the old plan is kept aside by the server.
-  async function showStart(replace) {
-    const list = $('plans');
-    list.textContent = '';
-    $('start').hidden = false;
-    $('start-cancel').hidden = !replace;
-    $('start-button').hidden = Boolean(replace);
-    $('start-text').textContent = replace
-      ? 'Open another plan from this chat. The model you are editing is put aside in the chat folder, not deleted.'
-      : 'This chat has no model to edit yet.';
-    let plans = [];
-    try { plans = (await call('/plans')).plans; } catch (e) { /* the list is a convenience: starting a new model still works */ }
-    if (!replace && plans.length) $('start-text').textContent = 'Which model do you want to edit?';
-    else if (replace && !plans.length) $('start-text').textContent = 'This chat has no other plan files to open.';
-    for (const plan of plans) {
-      const li = document.createElement('li'), button = document.createElement('button');
-      const small = document.createElement('small');
-      button.textContent = plan.path;
-      small.textContent = `${plan.entries} placements · ${plan.sections} section${plan.sections === 1 ? '' : 's'} · ${plan.title}`;
-      button.appendChild(small);
-      button.addEventListener('click', () => openPlan(plan, replace));
-      li.appendChild(button);
-      list.appendChild(li);
-    }
-  }
-
-  async function openPlan(plan, replace) {
-    $('plans').querySelectorAll('button').forEach(b => { b.disabled = true; });
-    setStatus(`Opening ${plan.path}...`, false);
-    try {
-      const name = plan.title.split(/ [-–—] /)[0].trim().slice(0, 60) || plan.path;
-      const session = await call('', { source: plan.path, name, replace: Boolean(replace) });
-      $('start').hidden = true;
-      state.selected = [];
-      await applyConfirmed(session, true);
-      $('open-other').disabled = false;
-    } catch (e) {
-      setStatus(`Could not open ${plan.path}: ${e.message}`, true);
-      $('plans').querySelectorAll('button').forEach(b => { b.disabled = false; });
-    }
-  }
-  $('open-other').addEventListener('click', () => showStart(true));
-  $('start-cancel').addEventListener('click', () => { $('start').hidden = true; setRestingStatus(); });
-
   async function begin() {
     document.body.classList.toggle('mode-view', state.mode === 'view');
     document.body.classList.toggle('mode-player', state.mode === 'player');
     try {
       const opened = await call('');
       if (await applyConfirmed(opened, true) === false) return;
-      $('open-other').disabled = false;
       if (opened.warnings && opened.warnings.length) {
         setStatus(`${opened.warnings.length} line${opened.warnings.length === 1 ? '' : 's'} of the model could not be imported and are left out: ${opened.warnings.slice(0, 3).join('; ')}`, true);
       }
@@ -1674,21 +1531,8 @@
         post({ type: 'obd:ready', mode: state.mode });
       }
     } catch (e) {
-      if (e.status === 404 && /no editor plan/i.test(e.message) && !embed) {
-        await showStart(false);
-        setStatus('No editor plan for this chat yet.', false);
-      } else fail(`Could not open the editor: ${e.message}`);
+      fail(`Could not open the editor: ${e.message}`);
     }
   }
-  $('start-button').addEventListener('click', async () => {
-    $('start-button').disabled = true;
-    try {
-      const session = await call('', {});
-      $('start').hidden = true;
-      await applyConfirmed(session, true);
-      $('open-other').disabled = false;
-    } catch (e) { setStatus(`Could not start a model: ${e.message}`, true); }
-    finally { $('start-button').disabled = false; }
-  });
   begin();
 })();

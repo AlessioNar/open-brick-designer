@@ -33,11 +33,7 @@ ROWS = json.loads(PROMPTS.read_text(encoding="utf-8"))["prompts"]
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
     generator_bridge.set_registry(REGISTRY)
-    monkeypatch.setattr(fast_path, "history_stats", lambda force=False: None)
-
-    async def no_model(llm_id=None):
-        return None
-    monkeypatch.setattr(understand, "model_params", no_model)
+    monkeypatch.setattr(understand, "model_params", lambda: None)
 
 
 def decide(row):

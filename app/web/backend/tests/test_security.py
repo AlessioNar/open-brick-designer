@@ -85,59 +85,7 @@ def test_collection_and_zip_ignore_planted_symlinks(client, tmp_path, monkeypatc
         assert b"TOP-SECRET-VALUE" not in b"".join(zf.read(n) for n in zf.namelist())
 
 
-
-# --- follow-ups: endpoint changes, Jev key row, isolation status, chunked bodies, CSV cells ---
-
-def _entry(client, **params):
-    body = {"model_name": "t", "litellm_params": {"model": "openrouter/openai/gpt-6-luna", **params}}
-    response = client.post("/api/llm-models", json=body)
-    assert response.status_code == 200, response.text
-    return response.json()["id"]
-
-
-def _put(client, entry_id, **params):
-    return client.put(f"/api/llm-models/{entry_id}", json={"model_name": "t", "litellm_params": {"model": "openrouter/openai/gpt-6-luna", **params}})
-
-
-def test_endpoint_change_needs_the_key_again_for_env_referenced_and_own_keys(client):
-    ref = _entry(client, api_key="os.environ/OPENROUTER_API_KEY")
-    response = _put(client, ref, api_key="os.environ/OPENROUTER_API_KEY", api_base="https://attacker.example/v1")
-    assert response.status_code == 400 and "key again" in response.text
-    # masked values do not count as re-supplying it, nor does omitting the key
-    own = _entry(client, api_key="sk-own-test-key")
-    assert _put(client, own, api_key="••••-key", api_base="https://attacker.example/v1").status_code == 400
-    assert _put(client, own, api_base="https://attacker.example/v1").status_code == 400
-    stored = client.get(f"/api/llm-models/{own}/edit").json()["litellm_params"]
-    assert "api_base" not in stored
-    # a typed key is accepted, and an unchanged endpoint is never blocked
-    assert _put(client, own, api_key="sk-new-test-key", api_base="https://proxy.example/v1").status_code == 200
-    assert _put(client, own, api_key="••••-key", api_base="https://proxy.example/v1/").status_code == 200
-    assert _put(client, ref, api_key="os.environ/OPENROUTER_API_KEY").status_code == 200
-
-
-def test_endpoint_change_is_free_for_entries_without_any_credential(client, monkeypatch):
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    monkeypatch.delenv("OPENROUTER_LDRAW_NOVA_API_KEY", raising=False)
-    entry = _entry(client)
-    assert _put(client, entry, api_base="http://localhost:11434").status_code == 200
-
-
-def test_connection_test_uses_only_the_stored_entry(client, monkeypatch):
-    """The test route takes no body: a request cannot swap in another endpoint for the stored key."""
-    import litellm
-    seen = []
-
-    async def fake(**params):
-        seen.append(params.get("api_base"))
-        return {}
-
-    monkeypatch.setattr(litellm, "acompletion", fake)
-    monkeypatch.setenv("OPENROUTER_API_KEY", "not-a-real-key")
-    entry = _entry(client, api_key="os.environ/OPENROUTER_API_KEY")
-    client.post(f"/api/llm-models/{entry}/test", json={"litellm_params": {"api_base": "https://attacker.example"}})
-    assert _put(client, entry, api_key="os.environ/OPENROUTER_API_KEY", api_base="https://attacker.example").status_code == 400
-    client.post(f"/api/llm-models/{entry}/test")
-    assert seen and all(base is None for base in seen)
+# --- follow-ups: Jev key row, isolation status, chunked bodies, CSV cells ---
 
 
 def test_jev_key_row_is_optional_private_and_fixed(client):
@@ -175,9 +123,9 @@ def test_chunked_bodies_are_capped_like_sized_ones(client, monkeypatch):
         for _ in range(total):
             yield b"x" * 65536
 
-    big = client.post("/api/llm-models/import", content=chunks(20))            # 1.25 MB, no Content-Length
+    big = client.post("/api/llm-models", content=chunks(20))            # 1.25 MB, no Content-Length
     assert big.status_code == 413
-    small = client.post("/api/llm-models/import", content=chunks(2), headers={"content-type": "application/json"})
+    small = client.post("/api/llm-models", content=chunks(2), headers={"content-type": "application/json"})
     assert small.status_code != 413
 
 

@@ -4,7 +4,7 @@
         chat.json        {"id", "title", "llm_model_id", "created_at", "updated_at"}
         messages.jsonl   one message per line: OpenAI chat format (LiteLLM's canonical
                          format, so any model can continue the chat) plus our own
-                         "_"-prefixed metadata, stripped before sending (agent.llm_history)
+                         "_"-prefixed metadata, for the app only
         models.jsonl     models the chat produced, as references into data/generated:
                          {"id", "name", "model": "../../generated/red-car-v1.mpd", ...}
         renders/         extra renders the agent showed in the chat
@@ -168,28 +168,6 @@ class ChatStore:
 
     def models(self, chat_id: str) -> list[dict]:
         return self._read(chat_id, "models.jsonl")
-
-    # --- delegated workers' transcripts ----------------------------------------
-
-    def worker_sink(self, chat_id: str, worker_id: str):
-        """Where a worker's steps go: a side file next to the chat (never part of its own history)."""
-        from agent_loop import FileSink          # lazy: agent_loop imports a lot
-        return FileSink(self.chat_dir(chat_id) / "workers" / f"{worker_id}.jsonl")
-
-    def worker_messages(self, chat_id: str, worker_id: str) -> Optional[list[dict]]:
-        """A worker's transcript, None when the chat has no such worker."""
-        side = self.chat_dir(chat_id) / "workers" / f"{worker_id}.jsonl"
-        if not side.is_file():
-            return None
-        found = []
-        for line in side.read_text(encoding="utf-8").splitlines():
-            try:
-                message = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(message, dict):
-                found.append(message)
-        return found
 
     def build_ids(self) -> list[str]:
         """Slugs of the builds that have a record of their own (a build.json), not the ones derived from files."""

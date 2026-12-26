@@ -24,7 +24,7 @@ docker compose build
 docker compose up -d
 ```
 
-Open <http://localhost:8765>, go to **Settings** and add a key for at least one LLM provider (Anthropic, OpenAI, Mistral or OpenRouter). Without a key the app still opens and generators still work from the forms, but typed requests cannot be read by the understanding model. See [Settings and providers](settings-and-providers.md).
+Open <http://localhost:8765>, and make a build. Two things are optional: in **Settings**, a key for one LLM provider lets the app read quick changes its rules do not understand ([Settings and providers](settings-and-providers.md)); and `LDRAW_NOVA_MCP_TOKEN` in `app/.env` lets a coding agent work in the app ([Coding agents over MCP](agents-over-mcp.md)).
 
 ## Dev mode
 
@@ -87,8 +87,8 @@ Conventions you will see everywhere:
 - Backend paths in the docs are from the repo root. Functions are named as `file` plus `function()`, not line numbers.
 - The plan JSON is the source of truth for a model's contents; MPD files are produced from it.
 - Generators are pure functions of their parameters, so `(generator id, parameters)` is a cache key.
-- Anything that costs money goes through a budget and is recorded in the cost history.
-- The app is desktop only. Do not spend effort on phone layouts.
+- The app makes one kind of paid call, reading a quick change, and records its cost. Do not add others.
+- Every page must work from 360 px wide; phones view and play models, editing needs a larger screen ([Frontend](frontend.md)).
 
 ## How work flows
 
@@ -100,7 +100,7 @@ Conventions you will see everywhere:
 6. **Merge when the checks are green.** The required checks are `quick`, `ontology` and `audit`. The `image` job (full build plus backend and toolkit tests) runs on pushes to `master` and on manual dispatch, not on pull requests, because of Docker Hub rate limits. Run it by hand from the Actions tab for risky changes.
 7. **Check on `master`.** The owner does visual checks of merged work on `master`.
 
-Commit messages are short, in the present tense, and often start with the area: `Chat: ...`, `Toolkit: ...`, `Docs: ...`.
+Commit messages are short, in the present tense, and often start with the area: `Workspace: ...`, `Toolkit: ...`, `Docs: ...`.
 
 ## Where to go next
 

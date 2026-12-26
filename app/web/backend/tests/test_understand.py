@@ -7,12 +7,10 @@ from types import SimpleNamespace
 import jsonschema
 import litellm
 import pytest
-from fastapi.testclient import TestClient
 
 import model_catalog
 import understand
 import understand_eval
-from main import app
 
 STUB = understand.make_digest("""\
 stub-car | car | coupe, sports car | palette:red,blue | body,wheels,glass
@@ -251,14 +249,3 @@ def test_retry_cost_adds_up(provider):
     provider.replies = [reply(SPEC)]
     one = run(understand.understand("a red car", params=HAIKU, digest=STUB))
     assert single.usage["cost_usd"] == pytest.approx(2 * one.usage["cost_usd"])
-
-
-# ------------------------------------------------------------------ internal endpoint
-
-def test_endpoint_runs_rules_and_reports_fallback_without_a_model():
-    with TestClient(app) as client:
-        shortcut = client.post("/api/understand", json={"text": "undo", "current_spec": SPEC}).json()
-        assert shortcut["source"] == "rules" and shortcut["spec"]["edits"][0]["op"] == "undo"
-        fallback = client.post("/api/understand", json={"text": "a green van"}).json()
-        assert fallback["source"] == "rules_fallback" and fallback["spec"]["subject"]["family"] == "van"
-        assert client.post("/api/understand", json={"text": ""}).json()["source"] == "none"

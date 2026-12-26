@@ -30,7 +30,7 @@ export default function App() {
     buildsApi.list().then((r) => { setBuilds(r.builds); setBuildsLoaded(true); }).catch(() => {});
   }, []);
   const refreshLlms = useCallback(() => {
-    api.llmModels().then((r) => { setLlms(r.models); setQuickId(r.understanding_id ?? r.default_id); }).catch(() => {});
+    api.llmModels().then((r) => { setLlms(r.models); setQuickId(r.current_id); }).catch(() => {});
   }, []);
   useEffect(() => refreshLlms(), [refreshLlms]);
   useEffect(() => refreshBuilds(), [location.pathname, refreshBuilds]);   // versions saved elsewhere show up in My Builds

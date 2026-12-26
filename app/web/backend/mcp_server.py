@@ -26,15 +26,17 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 import builds
-import editor_tools
+import collection_store
 import inventories
 import ldraw
+import parts_steering
 import sandbox
 import tools
 from routers import builds_api, editor, workspace_api
 from store import get_store
 
 MAX_ROWS = 200
+MAX_PARTS = 50
 MAX_MODEL_BYTES = 4 * 1024 * 1024       # the SDK's request limit
 MAX_ITEMS = 40                          # longest list kept in a check report
 SCRIPT_SECONDS = 900
@@ -53,11 +55,25 @@ Passing the checks does not prove that a model can be built."""
 
 
 def _error(exc: HTTPException) -> ToolError:
-    data = editor_tools._error(exc)
-    text = data["error"]
-    if data.get("conflict"):
-        text += f" (the plan is now at revision {data['revision']}: call read_build and redo the edit)"
+    detail = exc.detail if isinstance(exc.detail, dict) else {"detail": exc.detail}
+    text = str(detail.get("detail"))[:300]
+    if "revision" in detail:
+        text += f" (the plan is now at revision {detail['revision']}: call read_build and redo the edit)"
     return ToolError(text)
+
+
+def _bounds(plan: dict) -> dict:
+    """Box around the placed parts' origins (not their full geometry)."""
+    points = [e["at"] for _, e in _entries(plan) if isinstance(e.get("at"), list) and len(e["at"]) == 3]
+    return {name: [pick(p[i] for p in points) for i in range(3)] for name, pick in (("min", min), ("max", max))} if points else {}
+
+
+def _entries(plan: dict):
+    for section in plan.get("sections", []):
+        for step in section.get("steps", []):
+            for entry in step:
+                if isinstance(entry, dict) and entry.get("id"):
+                    yield section.get("name"), entry
 
 
 async def find_parts(query: str, limit: int = 20) -> list[dict]:
@@ -80,11 +96,11 @@ async def read_build(build_id: str, section: str = "", offset: int = 0) -> dict[
         view = editor._view(store, store.build_key(build_id))
     except HTTPException as exc:
         raise _error(exc) from None
-    rows = [[e["id"], name, editor_tools._part(e), e.get("colour"), e.get("at")]
-            for name, e in editor_tools._entries(view["plan"]) if not section or name == section]
+    rows = [[e["id"], name, str(e.get("ref") or "").removesuffix(".dat"), e.get("colour"), e.get("at")]
+            for name, e in _entries(view["plan"]) if not section or name == section]
     offset = max(offset, 0)
     return {"build": build_id, "revision": view["revision"], "sections": [s.get("name") for s in view["plan"]["sections"]],
-            "bounds": editor_tools._bounds(view["plan"]), "warnings": view["warnings"], "parts_total": len(rows),
+            "bounds": _bounds(view["plan"]), "warnings": view["warnings"], "parts_total": len(rows),
             "parts": rows[offset:offset + MAX_ROWS]}
 
 
@@ -104,13 +120,13 @@ async def edit_build(build_id: str, edits: list[dict], base_revision: int) -> di
 
 
 def _context(build_id: str) -> tools.ToolContext:
-    """The build's work folder as a tool context: no chat, nobody listening for live events."""
+    """The build's work folder."""
     store = get_store()
     try:
         workspace_api._check(store, build_id)
     except HTTPException as exc:
         raise _error(exc) from None
-    ctx = tools.ToolContext(chat_id=store.build_key(build_id), store=store, emit=lambda *_: None)
+    ctx = tools.ToolContext(store.build_key(build_id), store)
     ctx.work_dir.mkdir(parents=True, exist_ok=True)
     sandbox.give_to_agent(ctx.work_dir)
     return ctx
@@ -118,7 +134,7 @@ def _context(build_id: str) -> tools.ToolContext:
 
 def _model(ctx: tools.ToolContext, path: str):
     try:
-        found = tools.resolve_path(ctx, path, write=True)       # write: only the build's own folder
+        found = tools.resolve_path(ctx, path)
     except tools.ToolError as exc:
         raise ToolError(str(exc)) from None
     if not found.is_file() or found.suffix.lower() not in (".mpd", ".ldr"):
@@ -126,17 +142,14 @@ def _model(ctx: tools.ToolContext, path: str):
     return found
 
 
-async def _propose(ctx: tools.ToolContext, build_id: str, path: str, name: str) -> dict[str, Any]:
+async def _propose(ctx: tools.ToolContext, path: str) -> dict[str, Any]:
     try:
-        result = await tools.publish(ctx, path, name, propose_to=build_id)
+        return await tools.propose(ctx, path)
     except tools.ToolError as exc:
         raise ToolError(str(exc)) from None
-    if result.content.startswith("Error:"):
-        raise ToolError(result.content[:2000])
-    return json.loads(result.content)
 
 
-async def propose_model(build_id: str, name: str, path: str = "", mpd: str = "") -> dict[str, Any]:
+async def propose_model(build_id: str, path: str = "", mpd: str = "") -> dict[str, Any]:
     """Offer a complete, self-contained LDraw model for a build: the path of a file a script wrote (output/model.mpd), or
     its text in mpd. It is validated and then waits as a proposal; it never replaces the draft or becomes a version by
     itself."""
@@ -145,14 +158,14 @@ async def propose_model(build_id: str, name: str, path: str = "", mpd: str = "")
     ctx = _context(build_id)
     if path:
         _model(ctx, path)
-        return await _propose(ctx, build_id, path, name)
+        return await _propose(ctx, path)
     data = mpd.encode("utf-8")
     if len(data) > MAX_MODEL_BYTES:
         raise ToolError("The model is larger than 4 MB")
     source = ctx.work_dir / f"mcp-{uuid.uuid4().hex[:12]}.mpd"
     source.write_bytes(data)
     try:
-        return await _propose(ctx, build_id, f"output/{source.name}", name)
+        return await _propose(ctx, f"output/{source.name}")
     finally:
         source.unlink(missing_ok=True)
 
@@ -201,7 +214,7 @@ async def run_generator(build_id: str, generator: str, params: dict[str, Any]) -
         if not reply.get("ok") or "mpd" not in reply.get("paths", {}):
             raise ToolError(builds_api._first_error(reply))
         made = reply["generator"]
-        offer = await _propose(ctx, build_id, f"output/{folder.name}/model.mpd", generator)
+        offer = await _propose(ctx, f"output/{folder.name}/model.mpd")
         return {**offer, "params": made["params"], "notes": made.get("notes", [])}
     except HTTPException as exc:
         raise _error(exc) from None
@@ -233,16 +246,26 @@ async def my_parts(query: str = "", colour: int | None = None, limit: int = 40, 
             raise ToolError("Every list here is a built set, so no part is free. Ask before taking a set apart")
     ids = [i["id"] for i in lists]
     # An id no build can have (slugs never hold "--"), so its work folder never shows in My Builds.
-    ctx = tools.ToolContext(chat_id=store.build_key("mcp--parts"), store=store, emit=lambda *_: None,
-                            options={"parts_mode": "prefer", "inventory_ids": ids, "free_only": not include_built})
+    ctx = tools.ToolContext(store.build_key("mcp--parts"), store)
+    limit = max(1, min(limit, MAX_PARTS))
+    argv = ["./ldraw-agent", "inventory", "search", ",".join(ids), "--limit", str(limit + 1), "--json", *collection_store.cli_store_args(),
+            *(["--colour", str(colour)] if colour is not None else []), *([] if include_built else ["--available"])]
+    if query.strip():
+        argv += ["--", query.strip()[:200]]               # after --: a query starting with "-" is not an option
+    run = await tools.run_command(ctx, argv, 120)
     try:
-        found = json.loads((await tools.t_my_parts(ctx, query, colour, limit)).content)
-        found["inventories"] = [{"id": i["id"], "name": i["name"], "place": i["place"]} for i in lists]
-        if built and not include_built:
-            found["built_sets_left_out"] = [i["name"] for i in built]
-        return found
-    except tools.ToolError as exc:
-        raise ToolError(str(exc)) from None
+        data = json.loads(run.stdout)
+        matches = data["matches"]
+    except (ValueError, KeyError, TypeError):
+        raise ToolError("The parts search failed. " + run.as_text()[-500:]) from None
+    rows = [{"part": str(m["part"]), "colour": int(m["colour"]), "colour_name": parts_steering.safe_name(m.get("colour_name")),
+             "qty": int(m["qty"]), "description": parts_steering.safe_name(m["description"], 80) if m.get("description") else ""}
+            for m in matches[:limit]]
+    found = {"inventories": [{"id": i["id"], "name": i["name"], "place": i["place"]} for i in lists], "count": len(rows),
+             "more": len(matches) > limit, "matches": rows}
+    if built and not include_built:
+        found["built_sets_left_out"] = [i["name"] for i in built]
+    return found
 
 
 async def run_script(build_id: str, code: str, timeout: int = 120) -> str:
@@ -251,8 +274,7 @@ async def run_script(build_id: str, code: str, timeout: int = 120) -> str:
     with: ./ldraw-agent --help) for discovery, plans, builds and snapping. instructions.md and docs/agent/ hold the
     guides. Returns the exit code and output, cut at 20,000 characters. timeout: seconds, at most 900."""
     ctx = _context(build_id)
-    result = await tools.t_run_python(ctx, code, max(1, min(timeout, SCRIPT_SECONDS)))
-    return result.content.rsplit("\nSaved generator:", 1)[0]
+    return await tools.run_python(ctx, code, max(1, min(timeout, SCRIPT_SECONDS)))
 
 
 def _report(data: dict) -> dict:
