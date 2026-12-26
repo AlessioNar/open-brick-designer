@@ -1,6 +1,8 @@
 """The MCP server at /mcp: off without a token, and find, read, edit and propose on a build with no chat."""
+import asyncio
 import base64
 import os
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,6 +10,7 @@ from fastapi.testclient import TestClient
 import builds
 import collection_store
 import mcp_server
+import tools
 import settings
 import workspace
 from main import app
@@ -126,6 +129,8 @@ def test_script_check_render_and_propose_by_path(client, token):
 def test_generator_result_is_a_proposal(client, token):
     listed = call(client, "list_generators")[1]["generators"]
     assert "tree" in {g["id"] for g in listed} and "params" not in listed[0]
+    assert not any(g["id"].startswith("template:") for g in listed)
+    assert [g["id"] for g in call(client, "list_generators", query="GARDEN lantern")[1]["generators"]] == ["street-lantern"]
     assert call(client, "list_generators", generator="tree")[1]["defaults"]
     slug = call(client, "create_build", title="A tree")[1]["id"]
     failed, offer = call(client, "run_generator", build_id=slug, generator="tree", params={})
@@ -165,3 +170,29 @@ def test_my_parts(client, token, monkeypatch):
         assert not any("mcp" in b["id"] and "parts" in b["id"] for b in call(client, "list_builds")[1]["result"])
     finally:         # later tests count what is owned
         assert client.delete(f"/api/inventories/{made.json()['inventory']['id']}").status_code == 200
+
+
+def test_a_slow_call_goes_on_and_is_picked_up_once(client, token, monkeypatch):
+    slug = call(client, "create_build", title="Slow")[1]["id"]
+    monkeypatch.setattr(mcp_server, "WAIT_SECONDS", 0.2)
+
+    async def slow(*_args, **_kwargs):
+        await asyncio.sleep(0.6)
+        return tools.ToolResult("[exit code 0]\ndone")
+    monkeypatch.setattr(tools, "t_run_python", slow)
+    note = content(client, "run_script", build_id=slug, code="")[0]["text"]
+    job = re.search(r'job "(\w+)"', note).group(1)
+    for _ in range(20):
+        text = content(client, "wait_for", job=job)[0]["text"]
+        if "Still running" not in text:
+            break
+    assert "done" in text
+    failed = rpc(client, "tools/call", {"name": "wait_for", "arguments": {"job": job}}).json()["result"]
+    assert failed["isError"] and "No such job" in failed["content"][0]["text"]
+
+
+def test_report_names_parts_and_lists_a_problem_once():
+    problem = {"code": "assembly.floating_group", "instances": [1]}
+    report = mcp_server._report({"diagnostics": [problem], "geometry": {
+        "diagnostics": [dict(problem)], "instances": [{"index": 1, "part": "3001.dat", "position": [0.0, -24.0, 10.0]}], "contact_count": 3}})
+    assert report == {"diagnostics": [{**problem, "parts": ["3001.dat at [0, -24, 10]"]}], "geometry": {"contact_count": 3}}

@@ -55,7 +55,7 @@ export default function CanvasPane({ ws }: { ws: Workspace }) {
   const lead = ws.selection[0];
   const colourName = (c: number | string) => colours.find((x) => x.code === Number(c))?.name ?? String(c);
   const parts = ws.check?.needed ?? ws.versions.find((v) => v.version === ws.baseVersion)?.parts;
-  const shownParts = viewedRow?.parts ?? parts;
+  const shownParts = viewing?.kind === "proposal" ? undefined : viewedRow?.parts ?? parts;
 
   return (
     <main className="ws-stage">

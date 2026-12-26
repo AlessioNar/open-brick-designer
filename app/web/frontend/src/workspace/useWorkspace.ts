@@ -263,6 +263,20 @@ export function useWorkspace(id: string) {
   });
   const previewProposal = (p: Proposal) => { setViewing({ kind: "proposal", id: p.id }); clearSelection(); send({ cmd: "view-version", url: wsApi.proposalUrl(id, p.id) }); };
 
+  // An empty build with a waiting proposal opens on it (once) instead of on "Nothing here yet".
+  const autoPreviewed = useRef("");
+  useEffect(() => {
+    if (!canvasReady || !empty || !proposals.length || autoPreviewed.current === id) return;
+    autoPreviewed.current = id;
+    previewProposal(proposals[proposals.length - 1]);
+  });
+  // A coding agent can propose while this page is open: look again when the person comes back to it.
+  useEffect(() => {
+    const look = () => { wsApi.workspace(id).then(setWs).catch(() => {}); };
+    window.addEventListener("focus", look);
+    return () => window.removeEventListener("focus", look);
+  }, [id]);
+
   // Ctrl+S: Save as vN (the canvas owns every other shortcut)
   saveRef.current = save;
   useEffect(() => {

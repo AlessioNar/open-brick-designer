@@ -272,9 +272,10 @@ A coding agent such as Claude Code can work on your builds without the agent des
 | `list_builds`, `create_build` | The builds and their ids; a new empty build |
 | `read_build` | The draft's revision and parts; opens a draft when there is none |
 | `edit_build` | One batch of edits as one undoable step; refused when the draft changed since it was read |
-| `list_generators`, `run_generator` | The built-in generators and their settings; the result is a proposal |
+| `list_generators`, `run_generator` | The generators and their settings (templates by search); the result is a proposal |
 | `run_script` | Runs Python with the toolkit in the sandbox described above; files go in the build's `output/` |
 | `check_model`, `render_model` | The toolkit's full check, and pictures the agent can look at |
 | `propose_model` | Validates a whole model (a file a script wrote, or its text) and leaves it as a proposal to keep or discard |
+| `wait_for` | The result of a call that took longer than 45 seconds and answered with a job id |
 
 Nothing here needs a chat, an LLM key in the app or a budget: the agent's own client handles permissions and cost. No tool saves a version or deletes anything, and scripts run as the unprivileged `agent` user, never as the server. Without the token the endpoint answers 404 (off) or 401.

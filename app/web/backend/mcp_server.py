@@ -9,6 +9,7 @@ travel through the agent: a script writes it and check_model, render_model and p
 from __future__ import annotations
 
 import asyncio
+import functools
 import hmac
 import json
 import os
@@ -37,6 +38,7 @@ MAX_ROWS = 200
 MAX_MODEL_BYTES = 4 * 1024 * 1024       # the SDK's request limit
 MAX_ITEMS = 40                          # longest list kept in a check report
 SCRIPT_SECONDS = 900
+WAIT_SECONDS = 45                       # Claude Code gives up on a call after 60 s; slower work goes on, see wait_for
 VIEWS = ("home", "front", "back", "left", "right", "top", "bottom")
 
 INSTRUCTIONS = """Tools for the person's LEGO-compatible builds in Open Brick Designer (LDraw format: 20 units per stud, \
@@ -45,6 +47,7 @@ Small change to a build: read_build, then edit_build.
 House, car or other common subject: list_generators, then run_generator.
 Your own design: create_build if needed, run_script to write an .mpd under output/, check_model, render_model and look at \
 the images, repair, then propose_model with its path. The person keeps or discards the proposal in the app.
+A slow call answers with a job id instead of its result: call wait_for with it.
 Passing the checks does not prove that a model can be built."""
 
 
@@ -162,19 +165,26 @@ async def create_build(title: str) -> dict[str, str]:
     return {"id": slug}
 
 
-async def list_generators(generator: str = "") -> dict[str, Any]:
-    """The built-in generators, which make a complete valid model from a few settings. Without an argument: id, title and
-    what each one makes. With an id: that generator's full settings schema and defaults."""
+async def list_generators(generator: str = "", query: str = "") -> dict[str, Any]:
+    """The generators, which make a complete valid model from a few settings. Without arguments: the built-in ones. With
+    query: also the templates made from existing models, matched by words such as "truck". With generator (an id): its
+    full settings schema and defaults."""
     try:
         entries = (await builds_api.generators_list())["generators"]
     except HTTPException as exc:
         raise _error(exc) from None
-    if not generator:
-        return {"generators": [{k: e.get(k) for k in ("id", "title", "families", "description")} for e in entries]}
-    found = next((e for e in entries if e["id"] == generator), None)
-    if found is None:
-        raise ToolError(f"No generator {generator!r}; call list_generators without an argument for the ids")
-    return found
+    if generator:
+        found = next((e for e in entries if e["id"] == generator), None)
+        if found is None:
+            raise ToolError(f"No generator {generator!r}; call list_generators without an argument for the ids")
+        return found
+    rows = [{k: e.get(k) for k in ("id", "title", "families", "description")} for e in entries]
+    words = query.lower().split()
+    if words:
+        rows = [r for r in rows if all(w in json.dumps(r, ensure_ascii=False).lower() for w in words)]
+        return {"generators": rows[:MAX_ITEMS], "more": max(0, len(rows) - MAX_ITEMS)}
+    built_in = [r for r in rows if not r["id"].startswith("template:")]
+    return {"generators": built_in, "templates_not_listed": len(rows) - len(built_in)}
 
 
 async def run_generator(build_id: str, generator: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -224,6 +234,18 @@ async def run_script(build_id: str, code: str, timeout: int = 120) -> str:
     return result.content.rsplit("\nSaved generator:", 1)[0]
 
 
+def _report(data: dict) -> dict:
+    """A validation report for an agent: each problem once, naming its parts; no lists of every part and contact."""
+    geometry = data.get("geometry") or {}
+    where = {i["index"]: f"{i['part']} at {[round(v) for v in i['position']]}" for i in geometry.get("instances", [])}
+    for problem in data.get("diagnostics", []):
+        if problem.get("instances"):
+            problem["parts"] = [where.get(i, str(i)) for i in problem["instances"]]
+    for key in ("diagnostics", "instances", "contacts", "overlaps", "confirmed_components", "optimistic_components"):
+        geometry.pop(key, None)
+    return _shorten(data)
+
+
 def _shorten(value):
     """Cut the long lists of a report, saying how many entries were left out."""
     if isinstance(value, dict):
@@ -241,11 +263,11 @@ async def check_model(build_id: str, path: str) -> dict[str, Any]:
     model = _model(ctx, path)
     report = ctx.work_dir / f"mcp-{uuid.uuid4().hex[:12]}.json"
     try:
-        run = await tools.run_command(ctx, ["./ldraw-agent", "validate", str(model), "--geometry", "--detail", "summary",
+        run = await tools.run_command(ctx, ["./ldraw-agent", "validate", str(model), "--geometry", "--limit", "100000",
                                             "--report", str(report)], SCRIPT_SECONDS)
         if run.exit_code not in (0, 1) or not report.is_file():
             raise ToolError("The check could not finish. " + run.as_text()[-1500:])
-        return {"checks_passed": run.exit_code == 0, "report": _shorten(json.loads(report.read_text(encoding="utf-8")))}
+        return {"checks_passed": run.exit_code == 0, "report": _report(json.loads(report.read_text(encoding="utf-8")))}
     finally:
         report.unlink(missing_ok=True)
 
@@ -271,8 +293,45 @@ async def render_model(build_id: str, path: str, views: list[str] | None = None)
         shutil.rmtree(folder, ignore_errors=True)
 
 
-TOOLS = (find_parts, my_parts, list_builds, create_build, read_build, edit_build, list_generators, run_generator, run_script,
-         check_model, render_model, propose_model)
+_jobs: dict[str, asyncio.Task] = {}      # ponytail: in memory; a restart of the app forgets them
+
+
+async def _answer(job: str):
+    """The job's result, or None when it is still running after WAIT_SECONDS. A delivered job is forgotten."""
+    task = _jobs[job]
+    await asyncio.wait({task}, timeout=WAIT_SECONDS)
+    if not task.done():
+        return None
+    _jobs.pop(job, None)
+    return task.result()
+
+
+def _patient(tool):
+    """The tool, answering with a job id when it takes longer than the client waits."""
+    shape = tool.__annotations__["return"]
+
+    @functools.wraps(tool)
+    async def run(*args, **kwargs):
+        job = uuid.uuid4().hex[:12]
+        _jobs[job] = asyncio.create_task(tool(*args, **kwargs))
+        result = await _answer(job)
+        if result is not None:
+            return result
+        note = f'Still running. Call wait_for with job "{job}" for the result.'
+        return {"job": job, "note": note} if shape.startswith("dict") else [note] if shape.startswith("list") else note
+    return run
+
+
+async def wait_for(job: str) -> Any:
+    """The result of a slow call that answered with a job id. Waits up to 45 seconds; call it again while still running."""
+    if job not in _jobs:
+        raise ToolError("No such job: its result was already given, or the app restarted")
+    result = await _answer(job)
+    return result if result is not None else f'Still running. Call wait_for with job "{job}" again.'
+
+
+TOOLS = (find_parts, my_parts, list_builds, create_build, read_build, edit_build, list_generators, wait_for,
+         *map(_patient, (run_generator, run_script, check_model, render_model, propose_model)))
 
 
 class Endpoint:
@@ -301,7 +360,7 @@ async def running():
     """Run the server for the app's lifetime (a session manager runs once, so each start gets a new one)."""
     server = MCPServer("open-brick-designer", instructions=INSTRUCTIONS)
     for tool in TOOLS:
-        server.tool()(tool)
+        server.tool(structured_output=False if tool is wait_for else None)(tool)      # wait_for may return pictures
     inner = server.streamable_http_app(stateless_http=True, json_response=True)
     async with server.session_manager.run():
         endpoint.inner = inner
@@ -309,3 +368,6 @@ async def running():
             yield
         finally:
             endpoint.inner = None
+            for task in _jobs.values():
+                task.cancel()
+            _jobs.clear()

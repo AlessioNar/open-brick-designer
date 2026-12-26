@@ -58,7 +58,8 @@ services:
       PYTHONDONTWRITEBYTECODE: "1"      # no __pycache__ written into your checkout
       WATCHFILES_FORCE_POLLING: "true"  # Windows/macOS bind mounts don't deliver file events to --reload
     command: ["uvicorn", "main:app", "--app-dir", "/app/web/backend", "--host", "0.0.0.0", "--port", "8000",
-              "--reload", "--reload-dir", "/app/web/backend"]
+              "--reload", "--reload-dir", "/app/web/backend",
+              "--timeout-graceful-shutdown", "3"]     # an open page would otherwise hold a reload up forever
   db:
     # So psql and a GUI on this machine can connect: psql -h 127.0.0.1 -p 5433 -U obd_admin obd (the admin has no
     # network password access: use `docker compose exec db psql -U obd_admin obd`, or connect as obd_app with the
