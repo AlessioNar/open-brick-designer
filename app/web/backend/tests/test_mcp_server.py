@@ -1,10 +1,12 @@
 """The MCP server at /mcp: off without a token, and find, read, edit and propose on a build with no chat."""
+import base64
 import os
 
 import pytest
 from fastapi.testclient import TestClient
 
 import builds
+import collection_store
 import mcp_server
 import settings
 import workspace
@@ -87,3 +89,79 @@ def test_read_edit_conflict_and_propose(client, token):
     assert not list((get_store().work_dir(get_store().build_key(slug))).glob("mcp-*.mpd"))
     failed, text = call(client, "propose_model", build_id=slug, mpd="0 nothing", name="empty")
     assert failed and "brick" in text
+
+
+# --- building from nothing ---------------------------------------------------------------------------------------------
+
+def content(client, tool, /, **arguments):
+    result = rpc(client, "tools/call", {"name": tool, "arguments": arguments}).json()["result"]
+    assert not result.get("isError"), result
+    return result["content"]
+
+
+def proposals(slug):
+    return [p["id"] for p in workspace.list_proposals(get_store(), slug)]
+
+
+def leftovers(slug):
+    return list(get_store().work_dir(get_store().build_key(slug)).glob("mcp-*"))
+
+
+def test_script_check_render_and_propose_by_path(client, token):
+    slug = call(client, "create_build", title="From a script")[1]["id"]
+    out = content(client, "run_script", build_id=slug, code=(
+        "import ldraw_tools\nfrom pathlib import Path\n"
+        f"Path('output/model.mpd').write_text({TINY!r})\nprint('written')"))[0]["text"]
+    assert "exit code 0" in out and "written" in out
+    failed, checked = call(client, "check_model", build_id=slug, path="output/model.mpd")
+    assert not failed and isinstance(checked["checks_passed"], bool) and checked["report"]
+    images = content(client, "render_model", build_id=slug, path="output/model.mpd", views=["home", "top"])
+    assert [(i["type"], i["mimeType"]) for i in images] == [("image", "image/png")] * 2
+    assert all(base64.b64decode(i["data"]).startswith(b"\x89PNG") for i in images)
+    failed, offer = call(client, "propose_model", build_id=slug, name="scripted", path="output/model.mpd")
+    assert not failed and proposals(slug) == [offer["proposal"]] and not builds.versions(slug)
+    assert not leftovers(slug)
+
+
+def test_generator_result_is_a_proposal(client, token):
+    listed = call(client, "list_generators")[1]["generators"]
+    assert "tree" in {g["id"] for g in listed} and "params" not in listed[0]
+    assert call(client, "list_generators", generator="tree")[1]["defaults"]
+    slug = call(client, "create_build", title="A tree")[1]["id"]
+    failed, offer = call(client, "run_generator", build_id=slug, generator="tree", params={})
+    assert not failed, offer
+    assert offer["params"] and proposals(slug) == [offer["proposal"]] and not builds.versions(slug) and not leftovers(slug)
+    failed, _ = call(client, "run_generator", build_id=slug, generator="no-such-generator", params={})
+    assert failed
+
+
+@pytest.mark.parametrize("path", ["../../secret.mpd", "/config/models.mpd", "/opt/ldraw-nova/examples/bridge.mpd", "output/none.mpd"])
+def test_models_outside_the_build_folder_are_refused(client, token, path):
+    slug = call(client, "create_build", title="Paths")[1]["id"]
+    for tool, more in (("check_model", {}), ("render_model", {}), ("propose_model", {"name": "x"})):
+        assert call(client, tool, build_id=slug, path=path, **more)[0], (tool, path)
+    assert not proposals(slug)
+
+
+def test_bad_arguments(client, token):
+    slug = call(client, "create_build", title="Arguments")[1]["id"]
+    assert call(client, "propose_model", build_id=slug, name="x")[0]
+    assert call(client, "propose_model", build_id=slug, name="x", path="output/a.mpd", mpd=TINY)[0]
+    assert call(client, "render_model", build_id=slug, path="output/a.mpd", views=["--help"])[0]
+    assert call(client, "create_build", title="  ")[0]
+    assert call(client, "run_script", build_id="no-such-build", code="print(1)")[0]
+
+
+def test_my_parts(client, token, monkeypatch):
+    monkeypatch.setattr(collection_store, "source_ids", lambda: [])
+    assert "no parts lists" in call(client, "my_parts")[1]
+    monkeypatch.undo()
+    monkeypatch.setenv("LDRAW_NOVA_MCP_TOKEN", TOKEN)
+    made = client.post("/api/inventories", json={"name": "MCP parts", "csv": "Part,Color,Quantity\n3001,4,7\n"})
+    assert made.status_code == 200, made.text
+    try:
+        failed, owned = call(client, "my_parts", query="3001")
+        assert not failed and [(m["part"], m["colour"], m["qty"]) for m in owned["matches"]] == [("3001", 4, 7)]
+        assert not any("mcp" in b["id"] and "parts" in b["id"] for b in call(client, "list_builds")[1]["result"])
+    finally:         # later tests count what is owned
+        assert client.delete(f"/api/inventories/{made.json()['inventory']['id']}").status_code == 200
