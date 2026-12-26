@@ -13,6 +13,7 @@ Folders match the status: active plans live in [active/](active/), everything el
 
 | Plan | What it is | Status | Next step |
 |---|---|---|---|
+| [active/agent-tools/](active/agent-tools/PLAN.md) | Offer the app to coding agents through MCP and a plugin, then remove the embedded AI agent | Decided; phase 1 under way | Phase 1: the MCP server |
 | [active/nl-review/](active/nl-review/REVIEW.md) | Critical review of how text requests flow; 3 improvement waves | Wave 1 **in progress** (free edits on any build, divergence guard, context, matching, colours, honest hint, faster saves) | Waves 2\u20133: more rules, multi-intent, preview before apply; new generators by demand |
 | [active/postgres/](active/postgres/PROPOSAL.md) | Move app state from JSON files to PostgreSQL (SQLAlchemy + Alembic) | Phase 1 **done** (db service, request log, cost history, backups); owner decisions recorded | **Phase 2 next**: chats, builds, parts into the db + importer, tested on a copy of real data; phase 3: cutover, restore drill and retention checks **done** ([CUTOVER.md](active/postgres/CUTOVER.md)); JSON write paths and the parts tables (#47) remain |
 | [active/build-grammar/](active/build-grammar/PROPOSAL.md) | One compositional generator for buildings ("ontology of LEGO builds"), 20 presets | Prototype **merged** and live as the "building" generator | Productionise: component-tree UI ([ui/](active/build-grammar/ui/)), details and roof variety, then vehicles/spaceships; open questions in the proposal |
