@@ -12,6 +12,7 @@ import json
 import os
 import uuid
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import HTTPException
 from mcp.server import MCPServer
@@ -52,7 +53,7 @@ async def list_builds() -> list[dict]:
     return [{"id": b["id"], "title": b["title"], "versions": b["versions"]} for b in items]
 
 
-async def read_build(build_id: str, section: str = "", offset: int = 0) -> dict:
+async def read_build(build_id: str, section: str = "", offset: int = 0) -> dict[str, Any]:
     """A build's current draft: its revision and its parts as [id, section, part, colour, position]. Opens a draft on
     the latest version when there is none. Up to 200 parts a call; page with offset."""
     store = get_store()
@@ -69,7 +70,7 @@ async def read_build(build_id: str, section: str = "", offset: int = 0) -> dict:
             "parts": rows[offset:offset + MAX_ROWS]}
 
 
-async def edit_build(build_id: str, edits: list[dict], base_revision: int) -> dict:
+async def edit_build(build_id: str, edits: list[dict], base_revision: int) -> dict[str, Any]:
     """Change the draft in one undoable batch, all or nothing, at most 100 operations. Each edit has "op" and:
     add: section, part, colour, position [x, y, z]; move: id, position; rotate: id, axis, degrees; recolour: id, colour;
     delete: id; snap: id, to. base_revision comes from read_build."""
@@ -84,7 +85,7 @@ async def edit_build(build_id: str, edits: list[dict], base_revision: int) -> di
     return {"revision": view["revision"], "applied": len(edits), "warnings": view["warnings"]}
 
 
-async def propose_model(build_id: str, mpd: str, name: str) -> dict:
+async def propose_model(build_id: str, mpd: str, name: str) -> dict[str, Any]:
     """Offer a complete, self-contained LDraw model (MPD text) for a build. It is validated and then waits as a proposal;
     it never replaces the draft or becomes a version by itself."""
     data = mpd.encode("utf-8")
