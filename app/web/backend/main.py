@@ -25,6 +25,7 @@ from fastapi.responses import JSONResponse
 import build_worker
 import generator_bridge
 import db
+import mcp_server
 import request_log
 import run_state
 import sandbox
@@ -80,7 +81,8 @@ async def lifespan(_app: FastAPI):
         await asyncio.to_thread(builds.reconcile, get_store())      # a version record for every model file of a recorded build
     pruning = asyncio.create_task(_prune_request_log_daily())
     generator_bridge.warm()      # refresh the generator registry after a toolkit update, before the first request
-    yield
+    async with mcp_server.running():
+        yield
     pruning.cancel()
     await asyncio.to_thread(db.dispose)
     for chat_id in list(run_state._runs):
@@ -202,5 +204,6 @@ app.add_middleware(ChunkedBodyLimit)   # outermost: also guards bodies the middl
 
 for module in (builds_api, costs_api, environment, llm_models, chats, editor, editor_palette, models_gallery, files, inventories, collection, reservations, set_detail, understand_api, describe_api, pipeline, workspace_api, templates_api):
     app.include_router(module.router)
+app.router.routes.append(mcp_server.route)      # /mcp: tools for coding agents outside the app
 spa.mount_static(app)
 app.include_router(spa.router)   # catch-all: after every other route and mount

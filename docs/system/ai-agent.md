@@ -257,3 +257,20 @@ cd /app/web/backend && pytest -q tests/test_agent.py tests/test_prompt_cache.py 
 - [workspace-and-editor.md](workspace-and-editor.md): drafts, proposals, undo.
 - [security.md](security.md): the sandbox threat model.
 - Plans: `docs/plans/done/swarm-subagents/`, `docs/plans/done/loop-perf/`, `docs/plans/done/build-workspace/CONTRACT.md`.
+
+## Coding agents outside the app (MCP)
+
+A coding agent such as Claude Code can work on your builds without the agent described above. The app serves an MCP server at `/mcp` (`mcp_server.py`), which is off until you set a token:
+
+1. Put `LDRAW_NOVA_MCP_TOKEN=<a long random value>` in `app/.env` and recreate the app container (`docker compose up -d`).
+2. Register it: `claude mcp add --transport http open-brick-designer http://127.0.0.1:8765/mcp --header "Authorization: Bearer <the same value>"`.
+
+| Tool | What it does |
+|---|---|
+| `find_parts` | Searches the LDraw parts library |
+| `list_builds` | The builds and their ids |
+| `read_build` | The draft's revision and parts; opens a draft when there is none |
+| `edit_build` | One batch of edits as one undoable step; refused when the draft changed since it was read |
+| `propose_model` | Validates a whole model and leaves it as a proposal to keep or discard |
+
+Nothing here needs a chat, an LLM key in the app or a budget: the agent's own client handles permissions and cost. No tool saves a version, deletes anything or runs code. Without the token the endpoint answers 404 (off) or 401.

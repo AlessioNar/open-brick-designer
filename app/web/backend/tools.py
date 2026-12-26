@@ -215,6 +215,12 @@ async def _finish_checks(ctx: ToolContext, target: Path, revision: Path, review:
 
 
 async def t_publish_model(ctx: ToolContext, path: str, name: str | None = None, background_check: bool = False) -> ToolResult:
+    return await publish(ctx, path, name, background_check)
+
+
+async def publish(ctx: ToolContext, path: str, name: str | None = None, background_check: bool = False,
+                  propose_to: str | None = None) -> ToolResult:
+    """Publish a model file. `propose_to` (a build id) makes it a proposal of that build, with no chat involved."""
     source = resolve_path(ctx, path, write=True)
     if not source.is_file() or source.suffix.lower() not in {".mpd", ".ldr"}:
         raise ToolError("Publish a self-contained .mpd or .ldr from this chat's output folder")
@@ -245,7 +251,7 @@ async def t_publish_model(ctx: ToolContext, path: str, name: str | None = None, 
     if validation.exit_code == 1:
         warnings.append("Toolkit validation failed. This revision is for inspection and needs repair.")
     chat = None if ctx.store.is_build(ctx.chat_id) else ctx.store.get_chat(ctx.chat_id)
-    attached = (chat or {}).get("build_id")          # a chat attached to a build publishes into that build
+    attached = propose_to or (chat or {}).get("build_id")          # a chat attached to a build publishes into that build
     if attached:
         return _propose(ctx, attached, source_bytes, name or source.stem, warnings, validation.exit_code == 0)
     slug = _slug(name or source.stem)
@@ -310,7 +316,8 @@ def _propose(ctx: ToolContext, slug: str, model: bytes, name: str, warnings: lis
     files = builds.versions(slug)
     base = session[2] if session else (files[-1]["path"].read_text(encoding="utf-8", errors="replace") if files else "")
     cost = usage.usage_totals(ctx.store.messages(ctx.chat_id))["cost_eur"]
-    record = workspace.create_proposal(ctx.store, slug, model.decode("utf-8", errors="replace"), ctx.chat_id, base, cost,
+    record = workspace.create_proposal(ctx.store, slug, model.decode("utf-8", errors="replace"),
+                                       None if ctx.store.is_build(ctx.chat_id) else ctx.chat_id, base, cost,
                                        warnings)
     s = record["summary"]
     message = (f"The change is waiting for review in the build (proposal {record['id']}: {s['added']} added, "
