@@ -9,7 +9,7 @@
 #       --python-platform x86_64-manylinux_2_39 --no-header --no-annotate -o requirements.lock
 # then re-add the "# via requirements.txt closure" line after each package, and review the diff (new
 # packages, new hashes) before committing.
-# Last change: added sqlalchemy, alembic, psycopg[binary] for the application database (2026-10-24); litellm 1.102.1 -> 1.102.2 before that.
+# Last change: filelock 4.2.4 -> 4.7.0 for security advisories (2026-12-26); added sqlalchemy, alembic, psycopg[binary] for the application database (2026-10-24); litellm 1.102.1 -> 1.102.2 before that.
 aiohappyeyeballs==2.7.1 \
     --hash=sha256:065665c041c42a5938ed220bdcd7230f22527fbec085e1853d2402c8a3615d9d \
     --hash=sha256:9243213661e29250eb41368e5daa826fc017156c3b8a11440826b2e3ed376472
@@ -479,9 +479,9 @@ fastuuid==0.14.0 \
     --hash=sha256:f54d5b36c56a2d5e1a31e73b950b28a0d83eb0c37b91d10408875a5a29494bad \
     --hash=sha256:f74631b8322d2780ebcf2d2d75d58045c3e9378625ec51865fe0b5620800c39d
     # via requirements.txt closure
-filelock==4.2.4 \
-    --hash=sha256:301241438c57936ef93f4243a94f2559022268bfcf9b375a9a72eb0f8db8358e \
-    --hash=sha256:c6d8663535e1650ee430507b4ffbac7b464dd64b7647ea0112a9f406499d163d
+filelock==4.7.0 \
+    --hash=sha256:4683ff145006a0a568ae9ebcacedab5b7c36974ff1852beb8d24eb543b68769b \
+    --hash=sha256:e8bd243a446fc6d5b72beaf66ea9c8fe861b9c9282cd22866c41e9899182c076
     # via requirements.txt closure
 frozenlist==1.8.0 \
     --hash=sha256:0325024fe97f94c41c08872db482cf8ac4800d80e79222c6b0b7b162d5b13686 \
