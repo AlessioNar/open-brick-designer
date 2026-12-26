@@ -1,6 +1,6 @@
 # Tools for coding agents instead of an embedded agent
 
-Status: **Active**, waiting for the owner's decisions below. Written 2026-12-26.
+Status: **Active**. Written 2026-12-26; decisions 1 to 3 made the same day, decision 4 open.
 
 ## Goal
 
@@ -12,7 +12,7 @@ Open Brick Designer stops running its own paid AI agent. It becomes the workspac
 - The valuable part, `ldraw_tools` (about 19,000 lines), is independent of it. `bench/run.py` already drives it with Claude Code and never touches the embedded agent.
 - The handover exists: agent work arrives as a proposal, and stale edits are refused.
 
-What this does not fix: model quality. That depends on the toolkit and the guides, so the benchmark decides whether we may delete anything.
+What this does not fix: model quality. That depends on the toolkit and the guides, so the owner tries the plugin on real builds before anything is deleted.
 
 ## Target
 
@@ -74,22 +74,15 @@ A `plugin/` folder: the manifest, `.mcp.json` for `http://127.0.0.1:8765/mcp` wi
 
 **Done when** a fresh machine needs only the app, the plugin and the token.
 
-### 4. Benchmark: the gate
+### 4. Try it on real builds
 
-Add two arms to `bench/`: the embedded agent and the plugin. Same model, same briefs, blind visual scoring with the existing rubric.
+No benchmark: the owner builds two or three models they actually want with the plugin, for example a car, a building and a change to an existing build. What goes wrong is fixed in the tools or the guides.
 
-| Size | Runs per arm | Spending cap, both arms |
-|---|---|---|
-| Small: round 1, one model, one repeat | 4 | 52 USD |
-| Full protocol: round 1, two models, two repeats | 16 | 208 USD |
-
-These are the briefs' caps, not estimates. The small size has no repeats, so it shows a clear loss but cannot settle a close result.
-
-**Go** if the plugin is at least level on checks passed and visual score. **No-go**: keep both, fix what the transcripts show, run again.
+**Done when** the owner says the embedded agent is no longer needed.
 
 ### 5. Remove the embedded agent
 
-Only after a go. In order: hide the AI switch and replace "Ask the AI" with a prompt to copy into the coding agent; delete the agent modules, their tests and screens; reduce Settings to the fast path's key and model; keep old chats readable. LiteLLM stays while the fast path uses it.
+Only after the owner's word in phase 4. In order: hide the AI switch and replace "Ask the AI" with a prompt to copy into the coding agent; delete the agent modules, their tests and screens; reduce Settings to the fast path's key and model; keep old chats readable. LiteLLM stays while the fast path uses it.
 
 ## Risks
 
@@ -101,9 +94,9 @@ Only after a go. In order: hide the AI switch and replace "Ask the AI" with a pr
 | The app cannot start an agent | Accept it. Claude Code's channels could push work into a session but are a research preview, so nothing here depends on them |
 | Two agents during phases 1 to 4 | No new features for the embedded agent in that time, only fixes |
 
-## Decisions for the owner
+## Decisions
 
-1. **May the app require a coding agent for complex models?** Recommended: yes. It is the point of the change.
-2. **May agents edit the draft directly, or only propose?** Recommended: both, as in phase 1. Each batch is one undo step.
-3. **Which benchmark size?** Recommended: small first, the full one only if the result is close.
-4. **Where do the guides live?** Recommended: moved into the plugin as the only copy, with the embedded agent reading them there until phase 5.
+1. **The app may require a coding agent for complex models:** yes.
+2. **Agents may edit the draft directly as well as propose:** yes, both. Each batch is one undo step.
+3. **Benchmark before removing the embedded agent:** no. The owner judges on real builds (phase 4).
+4. **Where the agent guides live:** open. Recommended: moved from `docs/agent/` into the plugin, one copy, with the embedded agent reading them there until phase 5.
