@@ -33,8 +33,8 @@ def rpc(client, method, params=None, token=TOKEN):
     return client.post("/mcp", headers=headers, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}})
 
 
-def call(client, name, **arguments):
-    answer = rpc(client, "tools/call", {"name": name, "arguments": arguments})
+def call(client, tool, /, **arguments):
+    answer = rpc(client, "tools/call", {"name": tool, "arguments": arguments})
     assert answer.status_code == 200, answer.text
     result = answer.json()["result"]
     text = result["content"][0]["text"] if result["content"] else ""
