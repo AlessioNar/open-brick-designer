@@ -2,7 +2,9 @@
 
 The agent runs outside the app; these tools are its only way in. Off unless LDRAW_NOVA_MCP_TOKEN is set, and every
 request needs that token. Edits go through the editor's own path (one undoable step, stale revisions refused), and a
-whole model only ever arrives as a proposal the person keeps or discards.
+whole model only ever arrives as a proposal the person keeps or discards. Scripts run in the app's sandbox, never as the
+server. Models, scripts and images live in the build's own work folder ("output/..."), so a big model does not have to
+travel through the agent: a script writes it and check_model, render_model and propose_model take its path.
 """
 from __future__ import annotations
 
@@ -10,28 +12,40 @@ import asyncio
 import hmac
 import json
 import os
+import shutil
 import uuid
 from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import HTTPException
 from mcp.server import MCPServer
+from mcp.server.mcpserver import Image
 from mcp.server.mcpserver.exceptions import ToolError
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+import builds
+import collection_store
 import editor_tools
 import ldraw
+import sandbox
 import tools
 from routers import builds_api, editor, workspace_api
 from store import get_store
 
 MAX_ROWS = 200
 MAX_MODEL_BYTES = 4 * 1024 * 1024       # the SDK's request limit
+MAX_ITEMS = 40                          # longest list kept in a check report
+SCRIPT_SECONDS = 900
+VIEWS = ("home", "front", "back", "left", "right", "top", "bottom")
 
 INSTRUCTIONS = """Tools for the person's LEGO-compatible builds in Open Brick Designer (LDraw format: 20 units per stud, \
-24 per brick, 8 per plate, -Y is up). Call read_build before edit_build. Small changes: edit_build. A new or rebuilt \
-model: propose_model; the person then keeps or discards it in the app. Validation does not prove a model can be built."""
+24 per brick, 8 per plate, -Y is up).
+Small change to a build: read_build, then edit_build.
+House, car or other common subject: list_generators, then run_generator.
+Your own design: create_build if needed, run_script to write an .mpd under output/, check_model, render_model and look at \
+the images, repair, then propose_model with its path. The person keeps or discards the proposal in the app.
+Passing the checks does not prove that a model can be built."""
 
 
 def _error(exc: HTTPException) -> ToolError:
@@ -85,33 +99,180 @@ async def edit_build(build_id: str, edits: list[dict], base_revision: int) -> di
     return {"revision": view["revision"], "applied": len(edits), "warnings": view["warnings"]}
 
 
-async def propose_model(build_id: str, mpd: str, name: str) -> dict[str, Any]:
-    """Offer a complete, self-contained LDraw model (MPD text) for a build. It is validated and then waits as a proposal;
-    it never replaces the draft or becomes a version by itself."""
-    data = mpd.encode("utf-8")
-    if len(data) > MAX_MODEL_BYTES:
-        raise ToolError("The model is larger than 4 MB")
+def _context(build_id: str) -> tools.ToolContext:
+    """The build's work folder as a tool context: no chat, nobody listening for live events."""
     store = get_store()
     try:
         workspace_api._check(store, build_id)
     except HTTPException as exc:
         raise _error(exc) from None
     ctx = tools.ToolContext(chat_id=store.build_key(build_id), store=store, emit=lambda *_: None)
-    source = ctx.work_dir / f"mcp-{uuid.uuid4().hex[:12]}.mpd"
-    source.parent.mkdir(parents=True, exist_ok=True)
-    source.write_bytes(data)
+    ctx.work_dir.mkdir(parents=True, exist_ok=True)
+    sandbox.give_to_agent(ctx.work_dir)
+    return ctx
+
+
+def _model(ctx: tools.ToolContext, path: str):
     try:
-        result = await tools.publish(ctx, f"output/{source.name}", name, propose_to=build_id)
+        found = tools.resolve_path(ctx, path, write=True)       # write: only the build's own folder
     except tools.ToolError as exc:
         raise ToolError(str(exc)) from None
-    finally:
-        source.unlink(missing_ok=True)
+    if not found.is_file() or found.suffix.lower() not in (".mpd", ".ldr"):
+        raise ToolError(f"There is no .mpd or .ldr model at {path}")
+    return found
+
+
+async def _propose(ctx: tools.ToolContext, build_id: str, path: str, name: str) -> dict[str, Any]:
+    try:
+        result = await tools.publish(ctx, path, name, propose_to=build_id)
+    except tools.ToolError as exc:
+        raise ToolError(str(exc)) from None
     if result.content.startswith("Error:"):
         raise ToolError(result.content[:2000])
     return json.loads(result.content)
 
 
-TOOLS = (find_parts, list_builds, read_build, edit_build, propose_model)
+async def propose_model(build_id: str, name: str, path: str = "", mpd: str = "") -> dict[str, Any]:
+    """Offer a complete, self-contained LDraw model for a build: the path of a file a script wrote (output/model.mpd), or
+    its text in mpd. It is validated and then waits as a proposal; it never replaces the draft or becomes a version by
+    itself."""
+    if bool(path) == bool(mpd):
+        raise ToolError("Give either path or mpd")
+    ctx = _context(build_id)
+    if path:
+        _model(ctx, path)
+        return await _propose(ctx, build_id, path, name)
+    data = mpd.encode("utf-8")
+    if len(data) > MAX_MODEL_BYTES:
+        raise ToolError("The model is larger than 4 MB")
+    source = ctx.work_dir / f"mcp-{uuid.uuid4().hex[:12]}.mpd"
+    source.write_bytes(data)
+    try:
+        return await _propose(ctx, build_id, f"output/{source.name}", name)
+    finally:
+        source.unlink(missing_ok=True)
+
+
+async def create_build(title: str) -> dict[str, str]:
+    """Start a new, empty build in My Builds and return its id."""
+    title = " ".join(title.split())[:120]
+    if not title:
+        raise ToolError("The title cannot be empty")
+    slug, _record = await asyncio.to_thread(builds.create, get_store(), title)
+    return {"id": slug}
+
+
+async def list_generators(generator: str = "") -> dict[str, Any]:
+    """The built-in generators, which make a complete valid model from a few settings. Without an argument: id, title and
+    what each one makes. With an id: that generator's full settings schema and defaults."""
+    try:
+        entries = (await builds_api.generators_list())["generators"]
+    except HTTPException as exc:
+        raise _error(exc) from None
+    if not generator:
+        return {"generators": [{k: e.get(k) for k in ("id", "title", "families", "description")} for e in entries]}
+    found = next((e for e in entries if e["id"] == generator), None)
+    if found is None:
+        raise ToolError(f"No generator {generator!r}; call list_generators without an argument for the ids")
+    return found
+
+
+async def run_generator(build_id: str, generator: str, params: dict[str, Any]) -> dict[str, Any]:
+    """Build a model with a generator and leave it as a proposal in the build. Settings out of range are adjusted; the
+    notes say how."""
+    ctx = _context(build_id)
+    folder = ctx.work_dir / f"mcp-{uuid.uuid4().hex[:12]}"
+    folder.mkdir()
+    sandbox.give_to_agent(folder)
+    try:
+        reply = await builds_api._worker({"op": "build", "outdir": str(folder), "generator": generator, "params": params,
+                                          "name": "model", "geometry": False, "glb": False})
+        if not reply.get("ok") or "mpd" not in reply.get("paths", {}):
+            raise ToolError(builds_api._first_error(reply))
+        made = reply["generator"]
+        offer = await _propose(ctx, build_id, f"output/{folder.name}/model.mpd", generator)
+        return {**offer, "params": made["params"], "notes": made.get("notes", [])}
+    except HTTPException as exc:
+        raise _error(exc) from None
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+async def my_parts(query: str = "", colour: int | None = None, limit: int = 40) -> dict[str, Any]:
+    """The bricks the person owns, across all lists in My Parts: part number, LDraw colour code, quantity, description.
+    query: words of the description or a part number; empty lists the most owned."""
+    store = get_store()
+    ids = await asyncio.to_thread(collection_store.source_ids)
+    if not ids:
+        raise ToolError("The person has no parts lists in My Parts")
+    # An id no build can have (slugs never hold "--"), so its work folder never shows in My Builds.
+    ctx = tools.ToolContext(chat_id=store.build_key("mcp--parts"), store=store, emit=lambda *_: None,
+                            options={"parts_mode": "prefer", "inventory_ids": ids})
+    try:
+        return json.loads((await tools.t_my_parts(ctx, query, colour, limit)).content)
+    except tools.ToolError as exc:
+        raise ToolError(str(exc)) from None
+
+
+async def run_script(build_id: str, code: str, timeout: int = 120) -> str:
+    """Run a Python script in the app's sandbox, in the LDraw toolkit's folder. Write every file under output/ (kept with
+    the build); everything else is read-only. ldraw_tools can be imported, and subprocess can run ./ldraw-agent (start
+    with: ./ldraw-agent --help) for discovery, plans, builds and snapping. instructions.md and docs/agent/ hold the
+    guides. Returns the exit code and output, cut at 20,000 characters. timeout: seconds, at most 900."""
+    ctx = _context(build_id)
+    result = await tools.t_run_python(ctx, code, max(1, min(timeout, SCRIPT_SECONDS)))
+    return result.content.rsplit("\nSaved generator:", 1)[0]
+
+
+def _shorten(value):
+    """Cut the long lists of a report, saying how many entries were left out."""
+    if isinstance(value, dict):
+        return {k: _shorten(v) for k, v in value.items()}
+    if isinstance(value, list):
+        kept = [_shorten(v) for v in value[:MAX_ITEMS]]
+        return kept if len(value) <= MAX_ITEMS else [*kept, f"({len(value) - MAX_ITEMS} more)"]
+    return value
+
+
+async def check_model(build_id: str, path: str) -> dict[str, Any]:
+    """Validate a model under output/: syntax, structure, overlaps, connections and appearance. Can take minutes for a
+    model of thousands of parts."""
+    ctx = _context(build_id)
+    model = _model(ctx, path)
+    report = ctx.work_dir / f"mcp-{uuid.uuid4().hex[:12]}.json"
+    try:
+        run = await tools.run_command(ctx, ["./ldraw-agent", "validate", str(model), "--geometry", "--detail", "summary",
+                                            "--report", str(report)], SCRIPT_SECONDS)
+        if run.exit_code not in (0, 1) or not report.is_file():
+            raise ToolError("The check could not finish. " + run.as_text()[-1500:])
+        return {"checks_passed": run.exit_code == 0, "report": _shorten(json.loads(report.read_text(encoding="utf-8")))}
+    finally:
+        report.unlink(missing_ok=True)
+
+
+async def render_model(build_id: str, path: str, views: list[str] | None = None) -> list[Image]:
+    """Pictures of a model under output/, to look at before proposing it. views: up to 4 of home, front, back, left,
+    right, top, bottom; default home and front."""
+    views = list(dict.fromkeys(views or ["home", "front"]))
+    if len(views) > 4 or not set(views) <= set(VIEWS):
+        raise ToolError(f"views: up to 4 of {', '.join(VIEWS)}")
+    ctx = _context(build_id)
+    model = _model(ctx, path)
+    folder = ctx.work_dir / f"mcp-{uuid.uuid4().hex[:12]}"
+    folder.mkdir()
+    sandbox.give_to_agent(folder)
+    try:
+        run = await tools.run_command(ctx, ["./ldraw-agent", "render", str(model), "--outdir", str(folder), "--views", *views], 600)
+        pictures = [folder / f"{view}.png" for view in views]
+        if run.exit_code != 0 or not all(p.is_file() for p in pictures):
+            raise ToolError("Rendering failed. " + run.as_text()[-1500:])
+        return [Image(data=p.read_bytes(), format="png") for p in pictures]
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+TOOLS = (find_parts, my_parts, list_builds, create_build, read_build, edit_build, list_generators, run_generator, run_script,
+         check_model, render_model, propose_model)
 
 
 class Endpoint:
